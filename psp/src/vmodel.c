@@ -58,12 +58,13 @@ static struct {
 } P = {-1, VM_IDLE, 0, 0.0f};
 
 int vmodels_load(void) {
+    const char *hi = "data/vmodels.pvmd", *lo = "data/vmodels.low.pvmd";
 #ifdef PS2
-    const char *path = "data/vmodels.low.pvmd"; // the PS2's 32 MB goes further on maps
+    const char *path = lo; // the PS2's 32 MB goes further on maps
 #else
-    const char *path = mem_tier() == MEM_TIER_HIGH ? "data/vmodels.pvmd" : "data/vmodels.low.pvmd";
+    const char *path = mem_tier() == MEM_TIER_HIGH ? hi : lo;
 #endif
-    if (!pak_file_exists(path)) path = "data/vmodels.pvmd";
+    if (!pak_file_exists(path)) path = path == hi ? lo : hi;
     if (!pak_file_exists(path)) return -1;
     unsigned int size;
     g_file = pak_read_file(path, &size);

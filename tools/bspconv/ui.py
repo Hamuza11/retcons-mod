@@ -24,10 +24,14 @@ from .vtf import Vtf
 PUI_MAGIC = b"PUI "
 PUI_VERSION = 1
 
-# Tahoma is what GMod's Derma UI uses; DejaVu is the fallback inside Ubuntu.
+# Tahoma is what GMod's Derma UI uses; DejaVu and Liberation are the Ubuntu fallbacks.
 FONT_CANDIDATES = {
-    "regular": ["/mnt/c/Windows/Fonts/tahoma.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
-    "bold": ["/mnt/c/Windows/Fonts/tahomabd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
+    "regular": ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"],
+    "bold": ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+             "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"],
 }
 # Order matters: psp/src/ui.h FONT_* indices
 FONTS = [("regular", 11), ("bold", 12), ("bold", 18), ("bold", 26)]
@@ -53,7 +57,7 @@ def _font_path(kind):
     for p in FONT_CANDIDATES[kind]:
         if os.path.exists(p):
             return p
-    raise FileNotFoundError(f"no {kind} font found")
+    raise FileNotFoundError(f"no {kind} font found (install fonts-dejavu-core: sudo apt-get install fonts-dejavu-core)")
 
 
 def _pow2(v):

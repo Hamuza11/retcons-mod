@@ -1,14 +1,9 @@
 #!/bin/bash
 # Converts every map in tools/maps.txt and your GMod Workshop maps, the prop and sound packs, then builds
-# psp/EBOOT.PBP.
-# Run from PowerShell:  wsl -d Ubuntu -- bash "/mnt/c/Users/goodb/Desktop/gpsp mod/tools/rebuild_all.sh"
+# psp/EBOOT.PBP. Run from the retcons-mod folder on Ubuntu: bash tools/rebuild_all.sh
 # Close PPSSPP first: it locks EBOOT.PBP while the game runs.
 set -e
 cd "$(dirname "$0")"
-if [ ! -d /mnt/d/SteamLibrary ]; then
-  echo "D: isn't connected. In Ubuntu run:  sudo mkdir -p /mnt/d && sudo mount -t drvfs D: /mnt/d"
-  exit 1
-fi
 while IFS= read -r line; do
   line="${line%%#*}"
   line="$(echo "$line" | sed 's/[[:space:]]*$//')"

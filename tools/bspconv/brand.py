@@ -8,7 +8,9 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-_FONTS = ["/mnt/c/Windows/Fonts/tahomabd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+_FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+          "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+          "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
 ORANGE_TOP = (250, 150, 50)
 ORANGE_BOTTOM = (214, 92, 24)
 OUTLINE = (60, 30, 10)

@@ -118,7 +118,7 @@ def stock_names(maps_txt):
                 line = line.split("#", 1)[0].strip()
                 if line:
                     base = os.path.splitext(os.path.basename(line))[0].lower()
-                    out.add(("hl1_" + base) if "/Half-Life/" in line else base)
+                    out.add(("hl1_" + base) if "/Half-Life/" in "/" + line.replace("\\", "/") else base)
     return out
 
 

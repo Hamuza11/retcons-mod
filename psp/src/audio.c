@@ -183,8 +183,9 @@ static int mixer_thread(SceSize args, void *argp) {
 }
 
 int audio_init(void) {
-    const char *path = mem_tier() == MEM_TIER_HIGH ? "data/sounds.psnd" : "data/sounds.low.psnd";
-    if (!pak_file_exists(path)) path = "data/sounds.psnd";
+    const char *hi = "data/sounds.psnd", *lo = "data/sounds.low.psnd";
+    const char *path = mem_tier() == MEM_TIER_HIGH ? hi : lo;
+    if (!pak_file_exists(path)) path = path == hi ? lo : hi;
     unsigned int size;
     g_file = pak_read_file(path, &size);
     if (!g_file) return -1;

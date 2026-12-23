@@ -10,8 +10,12 @@ import os
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FONTS = {
-    "bold": ["/mnt/c/Windows/Fonts/tahomabd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
-    "regular": ["/mnt/c/Windows/Fonts/tahoma.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
+    "bold": ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+             "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"],
+    "regular": ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"],
 }
 TOP, BOTTOM = (46, 66, 86), (14, 20, 28)  # GMod-menu blue-grey
 GRID = (255, 255, 255)
@@ -22,7 +26,7 @@ def font(kind, size):
     for p in FONTS[kind]:
         if os.path.exists(p):
             return ImageFont.truetype(p, size)
-    raise FileNotFoundError(f"no {kind} font found")
+    raise FileNotFoundError(f"no {kind} font found (install fonts-dejavu-core: sudo apt-get install fonts-dejavu-core)")
 
 
 def backdrop(w, h, cell, grid_alpha):

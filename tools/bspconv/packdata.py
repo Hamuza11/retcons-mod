@@ -1,8 +1,9 @@
 """Storage tools: compact already-converted game data in place, and report its size on the Memory Stick.
 
-`python3 -m bspconv packdata` compresses data that an older converter wrote (RPKZ whole files, RPKZ
-blocks in props_x*.ppak, PXI2 icons, PTH2 thumbnails). You do not need to convert the 250 maps again.
-It is safe to run more than once: files that are already compact are left as they are.
+`python3 -m bspconv packdata` repacks old data with the hardest codec (RPKX/LZMA): whole files,
+blocks in props_x*.ppak, PXI2 icons and PTH2 thumbnails. Data written by 1.16.0 (raw) and 1.17.0
+(RPKZ) is upgraded in place without converting the maps again. It is safe to run more than once:
+files that are already compact are left as they are.
 
 `python3 -m bspconv storage` shows, per group, how much space the data takes on the card and how
 much compression saved.
@@ -11,8 +12,7 @@ much compression saved.
 import os
 import struct
 
-from .pakpack import (HEADER as PAKZ_HEADER, MAGIC as PAKZ_MAGIC, fmt_bytes, is_packed, pack_bytes,
-                      raw_size_of)
+from .pakpack import XHEADER, fmt_bytes, is_packed, pack_bytes, raw_size_of, shrink_bytes
 
 WHOLE_SUFFIXES = (".pmap", ".ppak", ".pnpc", ".psnd", ".pvmd", ".pnav")
 EXTRAS_PACKS = ("props_x.low.ppak", "props_x.ppak")
@@ -34,9 +34,9 @@ def _file_stats(path):
     """(raw, stored) for one whole file."""
     stored = os.path.getsize(path)
     with open(path, "rb") as f:
-        hdr = f.read(PAKZ_HEADER)
-    if len(hdr) == PAKZ_HEADER and hdr[:4] == PAKZ_MAGIC:
-        return struct.unpack_from("<I", hdr, 4)[0], stored
+        hdr = f.read(XHEADER)
+    if is_packed(hdr):
+        return raw_size_of(hdr), stored
     return stored, stored
 
 
@@ -80,12 +80,9 @@ def extras_sizes(data_dir):
                 if f is None or not size:
                     continue
                 f.seek(ofs)
-                hdr = f.read(min(PAKZ_HEADER, size))
+                hdr = f.read(min(XHEADER, size))
                 stored += size
-                if len(hdr) == PAKZ_HEADER and hdr[:4] == PAKZ_MAGIC:
-                    raw += struct.unpack_from("<I", hdr, 4)[0]
-                else:
-                    raw += size
+                raw += raw_size_of(hdr) if is_packed(hdr) else size
     finally:
         for f in files:
             if f:
@@ -121,7 +118,7 @@ def compact_extras(data_dir, dry_run=False):
             if ofs + size > len(src[t]):
                 raise ValueError(f"{packs[t]}: props_x.idx points past the end of the file")
             blob = src[t][ofs : ofs + size]
-            packed = pack_bytes(blob)
+            packed = shrink_bytes(blob)
             if packed != blob:
                 changed += 1
             buf = out[t]
@@ -129,7 +126,7 @@ def compact_extras(data_dir, dry_run=False):
             e[PROPX_ENTRY_OFF[t]] = len(buf)
             e[PROPX_ENTRY_SIZE[t]] = len(packed)
             buf += packed
-    after = sum(len(out[t]) for t in (0, 1) if src[t] is not None and out[t]) or before
+    after = sum(len(out[t]) for t in (0, 1) if src[t] is not None and out[t]) if changed else before
     if changed and not dry_run:
         for t in (0, 1):
             if src[t] is not None:
@@ -169,8 +166,41 @@ def icons_sizes(data_dir):
     return count * ICON_BYTES, min(len(d) - 16, count * ICON_BYTES)
 
 
+def _compact_table_file(path, data, magic, rec_size, rec_pack, rec_unpack):
+    """Rebuilds a PXI2/PTH2-style table+blobs file, upgrading each blob with shrink_bytes.
+
+    rec_size is the table record size; rec_pack(name_bytes, offset, size) builds a record.
+    Returns (data, changed) where data is the new file bytes, or the old bytes if nothing shrank.
+    """
+    count = struct.unpack_from("<I", data, 4)[0]
+    table_end = 16 + rec_size * count
+    if len(data) < table_end or data[:4] != magic:
+        raise ValueError(f"{path}: damaged {magic.decode()} table")
+    blobs = []
+    changed = 0
+    for i in range(count):
+        rec = rec_unpack(data, 16 + i * rec_size)
+        name, ofs, size = rec[0], rec[1], rec[2]
+        if ofs < table_end or ofs + size > len(data):
+            raise ValueError(f"{path}: entry {i} points outside the file")
+        blob = data[ofs : ofs + size]
+        new_blob = shrink_bytes(blob)
+        if new_blob != blob:
+            changed += 1
+        blobs.append((name, new_blob))
+    if not changed:
+        return data, 0
+    out = struct.pack("<4sIII", magic, count, 0, 0)
+    ofs = table_end
+    table = bytearray()
+    for name, blob in blobs:
+        table += rec_pack(name, ofs, len(blob))
+        ofs += len(blob)
+    return out + table + b"".join(b for _n, b in blobs), changed
+
+
 def compact_icons(data_dir, dry_run=False):
-    """PXIC (fixed-size raw icons) -> PXI2 (offset table, each icon packed if it gets smaller).
+    """PXIC (fixed-size raw icons) -> PXI2, and PXI2 blobs upgraded to the hardest codec.
 
     Returns (before, after, changed_icons) with the file's size on the card."""
     path = os.path.join(data_dir, "props_x.icons")
@@ -179,9 +209,15 @@ def compact_icons(data_dir, dry_run=False):
     with open(path, "rb") as f:
         d = f.read()
     if d[:4] == b"PXI2":
-        return len(d), len(d), 0
+        new_d, changed = _compact_table_file(
+            path, d, b"PXI2", 8,
+            lambda _name, ofs, size: struct.pack("<II", ofs, size),
+            lambda buf, pos: (None, *struct.unpack_from("<II", buf, pos)))
+        if changed and not dry_run:
+            _write_replace(path, new_d)
+        return len(d), len(new_d), changed
     if d[:4] != b"PXIC" or len(d) < 16:
-        raise ValueError(f"{path}: not a PXIC icons file")
+        raise ValueError(f"{path}: not a PXIC or PXI2 icons file")
     count = struct.unpack_from("<I", d, 4)[0]
     if len(d) < 16 + count * ICON_BYTES:
         raise ValueError(f"{path}: cut short ({count} icons expected)")
@@ -190,7 +226,7 @@ def compact_icons(data_dir, dry_run=False):
     for i in range(count):
         raw = d[16 + i * ICON_BYTES : 16 + (i + 1) * ICON_BYTES]
         blob = pack_bytes(raw)
-        if is_packed(blob):
+        if len(blob) < len(raw):
             changed += 1
         blobs.append(blob)
     if not changed:
@@ -222,7 +258,7 @@ def thumbs_sizes(data_dir):
 
 
 def compact_thumbs(data_dir, dry_run=False):
-    """PTHB (fixed-size raw thumbnails) -> PTH2 (name, offset, size; thumbnails packed if smaller).
+    """PTHB (fixed-size raw thumbnails) -> PTH2, and PTH2 blobs upgraded to the hardest codec.
 
     Returns (before, after, changed_thumbnails) with the file's size on the card."""
     path = os.path.join(data_dir, "thumbs.pak")
@@ -231,9 +267,15 @@ def compact_thumbs(data_dir, dry_run=False):
     with open(path, "rb") as f:
         d = f.read()
     if d[:4] == b"PTH2":
-        return len(d), len(d), 0
+        new_d, changed = _compact_table_file(
+            path, d, b"PTH2", 40,
+            lambda name, ofs, size: struct.pack("<32sII", name, ofs, size),
+            lambda buf, pos: (struct.unpack_from("<32s", buf, pos)[0], *struct.unpack_from("<II", buf, pos + 32)))
+        if changed and not dry_run:
+            _write_replace(path, new_d)
+        return len(d), len(new_d), changed
     if d[:4] != b"PTHB" or len(d) < 16:
-        raise ValueError(f"{path}: not a PTHB thumbnails file")
+        raise ValueError(f"{path}: not a PTHB or PTH2 thumbnails file")
     count = struct.unpack_from("<I", d, 4)[0]
     if len(d) < 16 + count * 36:
         raise ValueError(f"{path}: cut short")
@@ -245,7 +287,7 @@ def compact_thumbs(data_dir, dry_run=False):
             raise ValueError(f"{path}: thumbnail {i} points outside the file")
         raw = d[ofs : ofs + THUMB_BYTES]
         blob = pack_bytes(raw)
-        if is_packed(blob):
+        if len(blob) < len(raw):
             changed += 1
         recs.append((name, blob))
     if not changed:
@@ -271,12 +313,10 @@ def is_whole_file(name):
 
 
 def compact_whole_file(path, dry_run=False):
-    """(before, after, changed): packs a whole-file data container in place when it gets smaller."""
+    """(before, after, changed): repacks a whole-file container with the hardest codec when smaller."""
     with open(path, "rb") as f:
         data = f.read()
-    if is_packed(data):
-        return len(data), len(data), False
-    packed = pack_bytes(data)
+    packed = shrink_bytes(data)
     if len(packed) >= len(data):
         return len(data), len(data), False
     if not dry_run:
@@ -290,11 +330,26 @@ def _report_totals(title, before, after, count, log):
     log(f"  {title:16s} {count:4d} {word:6s} {fmt_bytes(before):>9s} -> {fmt_bytes(after):>9s}  ({saved:.0f}% less)")
 
 
+DATA_SUFFIXES = (".pmap", ".ppak", ".pnav", ".pnpc", ".psnd", ".pvmd")
+DATA_FILES = ("ui.pak", "thumbs.pak", "props_x.idx", "props_x.icons")
+
+
+def _has_game_data(data_dir):
+    """True when the folder holds at least one game data file, not only lists and configs."""
+    for _root, _dirs, files in os.walk(data_dir):
+        for name in files:
+            if name in DATA_FILES or name.endswith(DATA_SUFFIXES):
+                return True
+    return False
+
+
 def _check_data_dir(data_dir):
     if not os.path.isdir(data_dir):
         raise ValueError(f"{data_dir}: no such data folder")
     if os.path.isfile(os.path.join(data_dir, "EBOOT.PBP")) and os.path.isdir(os.path.join(data_dir, "data")):
         raise ValueError(f"{data_dir}: that is the game folder, not its data folder; use {os.path.join(data_dir, 'data')}")
+    if not _has_game_data(data_dir):
+        raise ValueError(f"{data_dir}: no game data found (expected ui.pak, prop packs or maps); check the --data path")
 
 
 def compact_data(data_dir, dry_run=False, log=print):

@@ -8,6 +8,7 @@ another protocol don't show up in Join Game or Online Servers.
 
 | Version | Date | Plays with | In short |
 |---|---|---|---|
+| [1.18.0](#1180) | 2026-12-23 | 1.12.0 – 1.18.0 | LZMA-packed data (RPKX), in-place upgrades, and `fitdata` for a playable folder under 128 MB |
 | [1.17.0](#1170) | 2026-12-23 | 1.12.0 – 1.17.0 | Smaller data on the Memory Stick: zlib-packed files, in-place compaction, storage report |
 | [1.16.0](#1160) | 2026-12-08 | 1.12.0 – 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
 | [1.15.0](#1150) | 2026-10-27 | 1.12.0 – 1.15.0 | Lamps, lights and the flashlight light dark rooms; faster big maps; doors, NPC guns and map props fixed |
@@ -41,6 +42,44 @@ another protocol don't show up in Join Game or Online Servers.
 | [1.1.0](#110) | before 2026-10-11 | not recorded | Camera tool |
 | [1.0.1](#101) | before 2026-10-11 | not recorded | Ragdoll crash fixes |
 | [1.0.0](#100) | before 2026-10-11 | not recorded | Version label, new options, more ragdolls |
+
+## 1.18.0
+
+- **Converter runs on native Ubuntu:** Steam libraries are discovered automatically (native Steam,
+  `~/.local/share/Steam`, `~/.steam/steam`, Flatpak, Snap and `steamapps/libraryfolders.vdf`). `tools/maps.txt`
+  now uses paths relative to `steamapps/common`, so the same list works on any Steam location. Use `--gmod` or
+  `GMOD_DIR` for a GarrysMod folder outside Steam, and `STEAM_LIBRARY`/`STEAM_LIBRARIES` for extra libraries.
+  Fonts fall back to DejaVu or Liberation from Ubuntu packages, and the launcher resolves relative paths from
+  the folder where you ran it. WSL is no longer needed.
+- **Harder compression (RPKX):** whole data files and individual extra-prop, icon and thumbnail blobs are
+  now packed with LZMA1 preset 9 extreme (up to a 16 MB dictionary) when that makes them smaller, using a
+  24-byte `RPKX` header (size, CRC-32, flags, LZMA properties) and a raw LZMA1 stream. `RPKZ` (zlib) is
+  still written for tiny blobs where it is smaller and still read everywhere, as are raw files. On the
+  engine side `psp/src/pakz.c` uses the public-domain LZMA SDK (`psp/src/lzma/`); the stream decodes into
+  the destination buffer, which is also its dictionary, so peak RAM is the unpacked size plus a 4 KB input
+  buffer and about 20 KB of tables. Size, CRC-32 and stream end are checked. Converter output uses the new
+  format by default, so rebuilding any part needs no extra step.
+- **Upgrade old data in place:** `tools/bspconv.sh packdata` now repacks data from 1.16.0 (raw) and 1.17.0
+  (`RPKZ`) with `RPKX`, including whole files, `props_x*.ppak` blobs, `PXI2` icons and `PTH2` thumbnails. A
+  second run still reports `0 file(s)/blob(s) compressed`. `packdata --dry-run` previews it.
+- **Fit the primary data in 128 MB:** `tools/bspconv.sh fitdata --out <new data folder> [--budget-mb 128]`
+  builds a new playable data folder without changing the source. It keeps the UI, support files and one
+  copy of each core pack using the low-detail files when present; adds `gm_construct`, `gm_flatgrass`,
+  `gm_bigcity` and `gm_construct_13`, then other `gm_*` maps, then optional `--with-extras` low-detail
+  extra props, then other maps in `tools/maps.txt` order, each map all-or-nothing with its low-detail
+  files and node graph. Selected whole files are LZMA-repacked; `props_x.idx`, `PXI2` and `PTH2` keep
+  their layouts. It reports the total and the skipped maps. Lossless compression cannot fit all 2.85 GB
+  of full-detail data in 128 MB; see [docs/STORAGE.md](STORAGE.md).
+- **Low-only fallback fixed:** when only low-detail data was installed, full-detail PSPs could not find
+  `sounds.psnd` or `vmodels.pvmd`; `audio.c` and `vmodel.c` now fall back to the other detail file
+  correctly, matching maps, prop packs, extra props and NPCs.
+- **Compatibility:** the 1.18.0 engine reads raw, `RPKZ` and `RPKX` data; older engines cannot read
+  `RPKX`, so keep a copy of old data if you may go back to a pre-1.18.0 engine. Game data version is now
+  3; 1.18.0 releases tell PSPs with older data to update their data on the PC.
+- **Self-test:** `python3 tools/tests/test_storage.py` now covers `RPKX` and `RPKZ`, `RPKZ`-to-`RPKX`
+  upgrades, the budget fitter and the C decoders for both formats (with short reads and damaged files).
+  `tools/tests/make_smoke_data.py` writes `RPKX`/`PXI2`/`PTH2` synthetic data.
+- Network protocol remains 15; 1.18.0 plays with 1.12.0–1.17.0.
 
 ## 1.17.0
 

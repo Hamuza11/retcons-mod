@@ -3,7 +3,8 @@
 
 It needs no Valve files: one textured room (testroom.pmap), one core prop (Crate), two extra
 props (props_x packs, icons) and a UI pack with real fonts. Every data file is written in the
-current packed formats (RPKZ, PXI2, PTH2) so the game's loaders get exercised end to end.
+current packed formats (RPKX, with PXI2 icons and PTH2 thumbnails) so the game's loaders get exercised
+end to end.
 
 Usage:
     python3 tools/tests/make_smoke_data.py OUT_DIR --font REGULAR.ttf --font-bold BOLD.ttf

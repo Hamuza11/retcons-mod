@@ -100,7 +100,7 @@ int ui_ready(void) {
 
 // --- Map thumbnails ---------------------------------------------------------------------------------
 // data/thumbs.pak: {"PTH2", u32 count, 0, 0}, count x {char map[32]; u32 offset; u32 stored size},
-// then per map an RPKZ-packed (or raw) 256-entry CLUT and swizzled 128x128 T8 image. The older
+// then per map an RPKX/RPKZ-packed (or raw) 256-entry CLUT and swizzled 128x128 T8 image. The older
 // "PTHB" layout ({char map[32]; u32 offset} with fixed-size raw images) still loads. Hundreds of
 // maps' worth would be megabytes, so only the index stays loaded and the pictures are read while
 // they're on screen.

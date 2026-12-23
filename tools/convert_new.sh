@@ -10,7 +10,7 @@ FORCE="$2"
 convert_one() {
   line="$1"
   name="$(basename "$line" .bsp)"
-  case "$line" in */Half-Life/*) name="hl1_$name" ;; esac
+  case "$line" in Half-Life/*|*/Half-Life/*) name="hl1_$name" ;; esac
   if python3 -m bspconv convert "$line" > "/tmp/conv_$name.log" 2>&1; then
     echo "OK   $name  $(grep 'wrote' "/tmp/conv_$name.log" | head -1 | sed 's/.*: //')"
   else
@@ -21,7 +21,7 @@ export -f convert_one
 
 grep -v '^\s*#' maps.txt | sed 's/[[:space:]]*$//' | grep -v '^$' | while IFS= read -r line; do
   name="$(basename "$line" .bsp)"
-  case "$line" in */Half-Life/*) name="hl1_$name" ;; esac
+  case "$line" in Half-Life/*|*/Half-Life/*) name="hl1_$name" ;; esac
   [ "$FORCE" != "all" ] && [ -f "../psp/data/maps/$name.pmap" ] && [ -f "../psp/data/maps/$name.low.pmap" ] && continue
   printf '%s\0' "$line"
 done | xargs -0 -P "$JOBS" -I{} bash -c 'convert_one "$1"' _ {}

@@ -1,6 +1,6 @@
 # Retcon's Mod
 
-A physics sandbox for the PSP, by Retcon. Current version: **1.17.0** (shown in the main menu's corner,
+A physics sandbox for the PSP, by Retcon. Current version: **1.18.0** (shown in the main menu's corner,
 set in `psp/src/version.h`).
 
 **Retcon's Mod is PSP Sandbox's new name.** From 1.10.0 everything uses it: the repositories are
@@ -47,9 +47,9 @@ contain it are for your own use. Don't share them.
 - **Gamemodes:** Prop Hunt, Zombie Survival and Deathmatch, written in Lua, and room for your own (see
   [Gamemodes](#gamemodes)).
 - **Saves:** your builds saved to the memory stick and loaded back on any map (see [Saves](#saves)).
-- **Smaller data on the Memory Stick (1.17.0):** the converter zlib-compresses game data files, and
-  existing 1.16.0 data can be compacted in place without converting the maps again (see
-  [docs/STORAGE.md](docs/STORAGE.md)).
+- **Smaller data on the Memory Stick (1.18.0):** the converter packs game data with LZMA (`RPKX`), old
+  data is upgraded in place, and `fitdata` builds a playable low-detail folder under 128 MB: UI, core
+  packs and as many maps as fit (see [docs/STORAGE.md](docs/STORAGE.md)).
 - **Drivable vehicles:** HL2's Jeep and Airboat, and seats to sit on your own contraptions (R switches all their
   thrusters and hoverballs). Spawn them from the Vehicles category; Use gets in and out.
 
@@ -63,9 +63,10 @@ contain it are for your own use. Don't share them.
 The game measures free memory at startup and picks the right files. If a full-detail map doesn't fit when you
 load it, it falls back to the map's low-detail version.
 
-From 1.17.0 the converter writes data files as RPKZ containers (zlib-compressed) when that makes them
-smaller. The engine unpacks them while loading with a 4 KB buffer, so RAM use and detail levels are the
-same as before. It also reads data written by 1.16.0 and earlier; see [docs/STORAGE.md](docs/STORAGE.md).
+From 1.18.0 the converter writes data files as RPKX containers (LZMA-compressed) when that makes them
+smaller, keeping RPKZ (zlib) for small blobs where it wins. The engine unpacks them while loading with a
+4 KB buffer and no extra dictionary RAM, so RAM use and detail levels are the same as before. It also
+reads data written by 1.17.0 and earlier; see [docs/STORAGE.md](docs/STORAGE.md).
 
 ## Playing
 
@@ -80,12 +81,16 @@ same as before. It also reads data written by 1.16.0 and earlier; see [docs/STOR
   mode on iOS, so lower Draw distance and Physics quality if it's slow.
 
 The full data is about 2.85 GB before compression (Windows shows 2.66 GB), 91% of it maps. From
-1.17.0 the converter packs the data files with zlib, so the same data takes less space on the Memory
+1.18.0 the converter packs the data files with LZMA, so the same data takes less space on the Memory
 Stick; `bash tools/bspconv.sh storage` shows how much for your data, and `bash tools/bspconv.sh packdata`
-compacts data converted by 1.16.0 or earlier without converting the maps again (see
-[docs/STORAGE.md](docs/STORAGE.md)). To save more space, delete maps you don't play from `data/maps`: each
-map is `name.pmap` and `name.low.pmap`, plus `name.ppak` and `name.low.ppak` when it has props of its own
-and `name.pnav` (its NPC node graph) when it has one. You can also keep only low-detail files.
+upgrades data converted by 1.17.0 or earlier without converting the maps again. For a small copy,
+`bash tools/bspconv.sh fitdata --out "$PWD/psp/data_128mb" --budget-mb 128` builds a new playable data
+folder with the UI, core packs, GMod maps and as many other low-detail maps as fit (add `--with-extras`
+for the low-detail extra-prop pack); it reports the maps it leaves out. Lossless compression cannot fit
+all full-detail data in 128 MB (see [docs/STORAGE.md](docs/STORAGE.md)). To save space by hand, delete
+maps you don't play from `data/maps`: each map is `name.pmap` and `name.low.pmap`, plus `name.ppak` and
+`name.low.ppak` when it has props of its own and `name.pnav` (its NPC node graph) when it has one. You
+can also keep only low-detail files.
 
 ## Controls
 
@@ -334,7 +339,8 @@ start the game again to play it.
 
 ## Maps
 
-`tools/maps.txt` lists 250 maps, converted from your installs:
+`tools/maps.txt` lists 250 maps, converted from your installs. Its paths are relative to
+`steamapps/common`, so the same list works on any Steam library location:
 
 | From | Maps |
 |---|---|
@@ -456,26 +462,19 @@ how you get the game. [Playing](#playing) then says how to copy it to a PSP or P
 
 The game is built in two halves. The **data** (maps, props, characters, sounds) is converted on your PC from the
 Valve games you own; none of it is in this repository. The **EBOOT** (the game program) is compiled with the PSP
-SDK. Both happen in Ubuntu on Windows (WSL). In every command below, the code block says where to type it.
+SDK. Both work on a regular Ubuntu installation; WSL is not needed. In every command below, the code block says
+where to type it.
 
 ### 1. One-time setup
-
-**Install Ubuntu.** In PowerShell (as administrator), then restart the PC:
-
-```powershell
-wsl --install -d Ubuntu
-```
-
-Open Ubuntu from the Start menu and pick a user name and password when it asks.
 
 **Install the tools** the converter and the SDK need. In Ubuntu:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential cmake pkgconf libusb-0.1-4 fakeroot python3-numpy python3-pil mpg123 git
+sudo apt-get install -y build-essential cmake pkgconf libusb-0.1-4 fakeroot python3 python3-numpy python3-pil mpg123 fonts-dejavu-core git
 ```
 
-(`mpg123` decodes TF2's MP3 voice lines.)
+(`mpg123` decodes TF2's MP3 voice lines. `fonts-dejavu-core` gives the converter fonts for menus and icons.)
 
 **Install the PSP SDK** ([pspdev](https://github.com/pspdev/pspdev)) into `~/pspdev`. In Ubuntu:
 
@@ -491,11 +490,13 @@ tar -xzf pspdev-ubuntu-latest-x86_64.tar.gz
 Team Fortress 2, Counter-Strike: Source and Day of Defeat: Source add their maps, props and characters if you
 have them.
 
-**Tell the converter where Steam keeps them.** It searches Steam's own folder on `C:` by default. If your games
-are in a separate library such as `C:\SteamLibrary`, add `/mnt/c/SteamLibrary/steamapps/common/` to `LIBRARIES`
-at the top of [tools/bspconv/steam.py](tools/bspconv/steam.py). Set `DEFAULT_GMOD` in
-[tools/bspconv/\_\_main\_\_.py](tools/bspconv/__main__.py) if Garry's Mod is somewhere else. Ubuntu mounts `C:`
-automatically at `/mnt/c`, so no separate drive mount is needed.
+**Steam location.** The converter finds Steam's libraries by itself: `~/.local/share/Steam`,
+`~/.steam/steam`, Flatpak and Snap Steam folders, and any extra library listed in
+`steamapps/libraryfolders.vdf`. Game paths in [tools/maps.txt](tools/maps.txt) are relative to
+`steamapps/common`, so they work wherever Steam is installed. If your games are in an extra library that
+Steam does not list, set `STEAM_LIBRARY=/path/to/library` (or `STEAM_LIBRARIES`, separated by `:`). If Garry's
+Mod is somewhere unusual, pass `--gmod /path/to/GarrysMod` to a converter command or set
+`GMOD_DIR=/path/to/GarrysMod`. For example: `GMOD_DIR="$HOME/Games/GarrysMod" bash tools/rebuild_all.sh`.
 
 **Get the code.** In Ubuntu:
 
@@ -548,7 +549,7 @@ folder:
 | To rebuild | Run | It reads |
 |---|---|---|
 | The game code only | `bash psp/build.sh` | `psp/src/` |
-| One map | `tools/bspconv.sh convert <path to map.bsp>` | a `.bsp` (Source or GoldSrc) |
+| One map | `tools/bspconv.sh convert <path to map.bsp>` | a `.bsp` (full path, or relative to `steamapps/common`) |
 | Maps you've added to the list | `tools/convert_new.sh [jobs] [all]` | `tools/maps.txt` |
 | Maps from your GMod Workshop downloads | `tools/bspconv.sh workshop [--list] [--all]` | Steam's Workshop folder |
 | NPC navigation, for maps already converted | `tools/bspconv.sh nav` | each map's `info_node`s |
@@ -558,18 +559,19 @@ folder:
 | Animated first-person weapons | `tools/bspconv.sh vmodels` | `tools/props.txt` (its `vm` models) |
 | Sounds | `tools/bspconv.sh sounds` | `tools/sounds.txt` |
 | Fonts, spawn icons, map thumbnails | `tools/bspconv.sh ui` | the lists above |
-| Compress existing data in place | `tools/bspconv.sh packdata [--dry-run]` | an existing data folder (1.16.0 or earlier) |
-| Show data size and savings | `tools/bspconv.sh storage` | all data files |
+| Compress or upgrade existing data in place | `tools/bspconv.sh packdata [--dry-run]` | an existing data folder (1.17.0 or earlier) |
+| Build a playable data folder under 128 MB | `tools/bspconv.sh fitdata --out "$PWD/psp/data_128mb" [--budget-mb 128] [--with-extras]` | an existing data folder |
+| Show data size and savings | `tools/bspconv.sh storage [--data PATH]` | all data files |
 
 Then run `make_release.ps1` again to update the release folder, or `make_release.ps1 -Update` for just what
 changed.
 
 What each one makes:
 
-From 1.17.0 these files are written in packed form by default: whole files as RPKZ containers (zlib)
-when that makes them smaller, extra-prop models packed one by one behind `props_x.idx`, icons as
-`PXI2` and thumbnails as `PTH2`. The engine reads both packed and old raw files. See
-[docs/STORAGE.md](docs/STORAGE.md).
+From 1.18.0 these files are written in packed form by default: whole files as RPKX containers (LZMA)
+when that makes them smaller, keeping RPKZ (zlib) for small blobs where it wins; extra-prop models are
+packed one by one behind `props_x.idx`, icons are `PXI2` and thumbnails are `PTH2`. The engine reads
+RPKX, RPKZ and old raw files. See [docs/STORAGE.md](docs/STORAGE.md).
 
 - **Maps:** `psp/data/maps/<map>.pmap` and `<map>.low.pmap` (full detail and PSP-1000), the map's own props
   in `<map>.ppak`, and its NPC node graph in `<map>.pnav` (maps without `info_node`s don't get one, and NPCs
@@ -656,9 +658,9 @@ The latest three. Every version, with dates, what's in each and which ones can p
 
 | Version | Changes |
 |---|---|
+| 1.18.0 | LZMA-packed data (RPKX), in-place upgrades with `packdata`, and `fitdata` to build a playable low-detail folder under 128 MB; low-only sounds and viewmodels fallback fixed |
 | 1.17.0 | Smaller data on the Memory Stick: zlib-packed files (RPKZ), in-place compaction with `packdata`, storage report; reads old data too |
 | 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
-| 1.15.0 | Lamps, lights and the flashlight light dark rooms; faster big maps (High Tower); NPCs hold their guns properly; locked and Half-Life doors work; resupply cabinets face the right way |
 
 ## Roadmap
 
@@ -700,6 +702,7 @@ The latest three. Every version, with dates, what's in each and which ones can p
 - [x] Lua gamemodes: a much bigger Lua API, and Prop Hunt, Zombie Survival and Deathmatch built on it
 - [x] Workshop maps: the maps in your GMod Workshop downloads converted too, listed under Workshop
 - [x] Smaller data on the Memory Stick: zlib-packed files (RPKZ), in-place compaction and a storage report (1.17.0)
+- [x] Harder compression: LZMA-packed files (RPKX), in-place RPKZ/raw upgrades and a 128 MB low-detail data fitter (1.18.0)
 
 - [ ] **Effects:** sparks on metal, smoke, fire after explosions, muzzle smoke and tracer impacts
 - [ ] **More player customization:** model skins and bodygroups, on top of the player model and the player and

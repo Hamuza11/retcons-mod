@@ -9,7 +9,7 @@ here from the model) go in data/props_x.icons.
 Index (props_x.idx): {"PXIX", u32 1, u32 count, u32 num_categories}, num_categories x char[24],
 then per model {char name[24]; i16 mins[3], maxs[3]; f32 mass; u16 category; u8 shape, surface;
 u32 offset[2], size[2]} with [0] the low pack and [1] the full one.
-Packs are RPKZ-packed per model when that makes them smaller (psp/src/pakz.c), so the game can
+Packs are RPKX/RPKZ-packed per model when that makes them smaller (psp/src/pakz.c), so the game can
 stream a model in without keeping the compressed copy.
 Icons (props_x.icons): {"PXI2", u32 count, 0, 0}, then count x {u32 offset, u32 stored size} and per
 model a packed (or raw) 1024-byte CLUT + swizzled 64x64 T8 image. The older fixed-size "PXIC"

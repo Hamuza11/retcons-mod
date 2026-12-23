@@ -7,6 +7,7 @@
 #include <pspiofilemgr.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef PS2
 void gu_texture_cache_invalidate(void);
@@ -47,10 +48,12 @@ void *pak_read_file(const char *path, unsigned int *size_out) {
         sceIoClose(fd);
         return NULL;
     }
-    // RPKZ-packed? Then the first 16 bytes say how big the unpacked file is, and we inflate it
-    // straight from the Memory Stick into one buffer: RAM stays at the unpacked size plus 4 KB.
-    unsigned char hdr[PAKZ_HEADER_SIZE];
-    int have_hdr = size >= PAKZ_HEADER_SIZE && sceIoRead(fd, hdr, sizeof(hdr)) == (int)sizeof(hdr);
+    // RPKZ/RPKX-packed? Then the header says how big the unpacked file is, and we unpack it
+    // straight from the Memory Stick into one buffer: RAM stays at the unpacked size plus the
+    // small input buffer and decoder tables.
+    unsigned char hdr[PAKZ_MAX_HEADER_SIZE];
+    int hdr_bytes = size < PAKZ_MAX_HEADER_SIZE ? (int)size : PAKZ_MAX_HEADER_SIZE;
+    int have_hdr = hdr_bytes >= PAKZ_HEADER_SIZE && sceIoRead(fd, hdr, hdr_bytes) == hdr_bytes;
     unsigned int raw_size = 0;
     int packed = have_hdr ? pakz_parse_header(hdr, &raw_size) : 0;
     if (packed != 0) {
@@ -131,12 +134,14 @@ int pak_read_range(const char *path, unsigned int offset, void *dst, unsigned in
 void *pak_read_range_unpacked(const char *path, unsigned int offset, unsigned int size, unsigned int *raw_size) {
     unsigned char *stored = NULL;
     if (size >= PAKZ_HEADER_SIZE) {
-        unsigned char hdr[PAKZ_HEADER_SIZE];
-        if (pak_read_range(path, offset, hdr, sizeof(hdr)) == 0) {
+        unsigned char hdr[PAKZ_MAX_HEADER_SIZE];
+        memset(hdr, 0, sizeof(hdr));
+        unsigned int hlen = size < PAKZ_MAX_HEADER_SIZE ? size : PAKZ_MAX_HEADER_SIZE;
+        if (pak_read_range(path, offset, hdr, hlen) == 0) {
             unsigned int want = 0;
             int packed = pakz_parse_header(hdr, &want);
             if (packed < 0) return NULL;
-            if (packed == 1) {
+            if (packed > 0) {
                 if (want == 0 || want > 256u * 1024u * 1024u) return NULL;
                 stored = malloc(size);
                 if (!stored) return NULL;
@@ -160,7 +165,7 @@ void *pak_read_range_unpacked(const char *path, unsigned int offset, unsigned in
             }
         }
     }
-    // Raw block (props_x packs from before RPKZ, or one that was not worth packing)
+    // Raw block (unpacked data, or one that was not worth packing)
     void *raw = memalign(64, size ? size : 1);
     if (!raw) return NULL;
     if (size && pak_read_range(path, offset, raw, size) < 0) {
@@ -173,10 +178,14 @@ void *pak_read_range_unpacked(const char *path, unsigned int offset, unsigned in
 
 int pak_read_range_to(const char *path, unsigned int offset, unsigned int size, void *dst, unsigned int dst_size) {
     if (size >= PAKZ_HEADER_SIZE) {
-        unsigned char hdr[PAKZ_HEADER_SIZE];
-        if (pak_read_range(path, offset, hdr, sizeof(hdr)) == 0) {
+        unsigned char hdr[PAKZ_MAX_HEADER_SIZE];
+        memset(hdr, 0, sizeof(hdr));
+        unsigned int hlen = size < PAKZ_MAX_HEADER_SIZE ? size : PAKZ_MAX_HEADER_SIZE;
+        if (pak_read_range(path, offset, hdr, hlen) == 0) {
             unsigned int want = 0;
-            if (pakz_parse_header(hdr, &want) == 1 && want == dst_size) {
+            int kind = pakz_parse_header(hdr, &want);
+            if (kind > 0) {
+                if (want != dst_size) return -1;
                 unsigned char *stored = malloc(size);
                 if (!stored) return -1;
                 int ok = pak_read_range(path, offset, stored, size) == 0 && pakz_unpack(stored, size, dst, want) == 0;

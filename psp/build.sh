@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds EBOOT.PBP inside WSL. Usage: psp/build.sh [clean]
+# Builds EBOOT.PBP on Ubuntu. Usage: psp/build.sh [clean]
 set -e
 export PSPDEV="${PSPDEV:-$HOME/pspdev}"
 export PATH="$PATH:$PSPDEV/bin"

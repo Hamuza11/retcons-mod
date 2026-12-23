@@ -1,14 +1,37 @@
 import argparse
 import collections
+import os
 import sys
 
 from .bsp import SURF_NODRAW, SURF_SKIP, SURF_SKY, SURF_SKY2D, SURF_HINT, SURF_TRIGGER, Bsp
 
-DEFAULT_GMOD = "/mnt/d/SteamLibrary/steamapps/common/GarrysMod"
+# Auto-detected from the Steam libraries (see steam.py).  --gmod or GMOD_DIR overrides it.
+DEFAULT_GMOD = None
+
+
+def _caller_path(path):
+    """Resolves a relative path typed by the user before the launcher changed into tools/."""
+    if not path:
+        return path
+    caller = os.environ.get("BSPCONV_CWD")
+    if caller and not os.path.isabs(path):
+        return os.path.normpath(os.path.join(caller, path))
+    return path
+
+
+def _resolve_bsp(path, gmod=None):
+    from . import steam
+
+    for candidate in (_caller_path(path), path):
+        found = steam.resolve_game_file(candidate, gmod=gmod)
+        if found:
+            return found
+    raise FileNotFoundError(
+        f"map not found: {path} (use a full path, or check that your Steam library is where Steam keeps it)")
 
 
 def cmd_info(args):
-    b = Bsp(args.bsp)
+    b = Bsp(_resolve_bsp(args.bsp))
     print(f"BSP v{b.version} rev {b.revision}")
     print(f"planes {len(b.planes)}  verts {len(b.vertexes)}  edges {len(b.edges)}  faces {len(b.faces)}"
           f"  (hdr faces {len(b.faces_hdr) if b.faces_hdr else 0})")
@@ -59,10 +82,9 @@ def cmd_info(args):
 
 
 def cmd_convert(args):
-    import os
-
     from .convert import convert_map
 
+    args.bsp = _resolve_bsp(args.bsp, args.gmod)
     os.makedirs(args.out, exist_ok=True)
     from .goldsrc import is_goldsrc
 
@@ -87,14 +109,14 @@ def cmd_nav(args):
     from .nav import nav_for_map
 
     if args.bsp:
-        paths = [args.bsp]
+        paths = [_resolve_bsp(args.bsp)]
     else:
         paths = []
         with open(args.maps) as f:
             for line in f:
                 line = line.split("#", 1)[0].strip()
                 if line:
-                    paths.append(line)
+                    paths.append(_resolve_bsp(line))
     with Pool(args.jobs) as pool:
         for msg in pool.starmap(nav_for_map, [(p, args.out) for p in paths]):
             print(msg, flush=True)
@@ -115,8 +137,6 @@ def cmd_workshop(args):
 
 
 def cmd_props(args):
-    import os
-
     from .props import build_pack, read_prop_list
 
     from .npcbuild import GAME_DIRS
@@ -135,8 +155,6 @@ def cmd_props(args):
 
 
 def cmd_sounds(args):
-    import os
-
     from .sounds import build_pack, read_sound_list
 
     os.makedirs(args.out, exist_ok=True)
@@ -151,8 +169,6 @@ def cmd_sounds(args):
 
 
 def cmd_npcs(args):
-    import os
-
     from .npcbuild import build_npcs, read_npc_list
 
     os.makedirs(args.out, exist_ok=True)
@@ -163,8 +179,6 @@ def cmd_npcs(args):
 
 
 def cmd_vmodels(args):
-    import os
-
     from .vmbuild import build_from_list
 
     os.makedirs(args.out, exist_ok=True)
@@ -172,8 +186,6 @@ def cmd_vmodels(args):
 
 
 def cmd_extras(args):
-    import os
-
     from .extras import build_extras
 
     os.makedirs(args.out, exist_ok=True)
@@ -192,9 +204,13 @@ def cmd_storage(args):
     storage_report(args.data)
 
 
-def cmd_ui(args):
-    import os
+def cmd_fitdata(args):
+    from .fitdata import fit_data
 
+    fit_data(args.data, args.out, int(args.budget_mb * 1024 * 1024), with_extras=args.with_extras)
+
+
+def cmd_ui(args):
     from .props import read_prop_list
     from .ui import build_ui
 
@@ -216,6 +232,33 @@ def cmd_ui(args):
 
 
 def main(argv=None):
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    # The launcher changes into tools/ for the bundled lists. Relative folders typed on the
+    # command line (--data, --out) are relative to the folder where the user ran the command.
+    caller = os.environ.get("BSPCONV_CWD")
+    if caller:
+        path_opts = ("--data", "--out", "-o", "--gmod", "--maps", "--props", "--npcs", "--list")
+        fixed = []
+        i = 0
+        while i < len(raw_argv):
+            arg = raw_argv[i]
+            if arg in path_opts and i + 1 < len(raw_argv):
+                val = raw_argv[i + 1]
+                if val and not os.path.isabs(val):
+                    val = os.path.join(caller, val)
+                fixed += [arg, val]
+                i += 2
+                continue
+            for opt in path_opts:
+                if arg.startswith(opt + "="):
+                    val = arg[len(opt) + 1:]
+                    if val and not os.path.isabs(val):
+                        arg = opt + "=" + os.path.join(caller, val)
+                    break
+            fixed.append(arg)
+            i += 1
+        raw_argv = fixed
+
     p = argparse.ArgumentParser(prog="bspconv")
     sub = p.add_subparsers(dest="cmd", required=True)
     pi = sub.add_parser("info", help="print statistics about a BSP")
@@ -227,7 +270,7 @@ def main(argv=None):
     pc.add_argument("bsp")
     pc.add_argument("-o", "--out", default="../psp/data/maps")
     pc.add_argument("--tier", choices=["high", "low", "both"], default="both")
-    pc.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (as seen from WSL)")
+    pc.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pc.set_defaults(func=cmd_convert)
 
     pg = sub.add_parser("nav", help="build NPC navigation graphs (.pnav) for converted maps, from their info_nodes")
@@ -244,42 +287,42 @@ def main(argv=None):
     pw.add_argument("--jobs", type=int, default=1, help="maps at once (big Workshop maps take a lot of memory)")
     pw.add_argument("--maps", default="maps.txt", help="the stock map list (a Workshop map named like one is skipped)")
     pw.add_argument("-o", "--out", default="../psp/data/maps")
-    pw.add_argument("--gmod", default=DEFAULT_GMOD)
+    pw.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pw.set_defaults(func=cmd_workshop)
 
     pp = sub.add_parser("props", help="build the spawnable prop pack from a list of models")
     pp.add_argument("--list", default="props.txt")
     pp.add_argument("-o", "--out", default="../psp/data")
     pp.add_argument("--tier", choices=["high", "low", "both"], default="both")
-    pp.add_argument("--gmod", default=DEFAULT_GMOD)
+    pp.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pp.set_defaults(func=cmd_props)
 
     ps = sub.add_parser("sounds", help="build the sound pack from a list of .wav files")
     ps.add_argument("--list", default="sounds.txt")
     ps.add_argument("-o", "--out", default="../psp/data")
     ps.add_argument("--tier", choices=["high", "low", "both"], default="both")
-    ps.add_argument("--gmod", default=DEFAULT_GMOD)
+    ps.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     ps.set_defaults(func=cmd_sounds)
 
     pn = sub.add_parser("npcs", help="build the NPC pack (skinned models with baked animations)")
     pn.add_argument("--list", default="npcs.txt")
     pn.add_argument("-o", "--out", default="../psp/data")
     pn.add_argument("--tier", choices=["high", "low", "ps2", "both"], default="both")
-    pn.add_argument("--gmod", default=DEFAULT_GMOD)
+    pn.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pn.set_defaults(func=cmd_npcs)
 
     pv = sub.add_parser("vmodels", help="build the animated first-person weapons (props.txt's vm models)")
     pv.add_argument("--list", default="props.txt")
     pv.add_argument("-o", "--out", default="../psp/data")
     pv.add_argument("--tier", choices=["high", "low", "both"], default="both")
-    pv.add_argument("--gmod", default=DEFAULT_GMOD)
+    pv.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pv.set_defaults(func=cmd_vmodels)
 
     px = sub.add_parser("extras", help="build the extra props (thousands of models from the Source games, loaded on demand)")
     px.add_argument("--props", default="props.txt", help="the core prop list (its models are left out)")
     px.add_argument("-o", "--out", default="../psp/data")
     px.add_argument("--workers", type=int, default=None)
-    px.add_argument("--gmod", default=DEFAULT_GMOD)
+    px.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     px.set_defaults(func=cmd_extras)
 
     pu = sub.add_parser("ui", help="build the UI pack: fonts, spawn icons, map thumbnails, logo")
@@ -287,7 +330,7 @@ def main(argv=None):
     pu.add_argument("--maps", default="maps.txt")
     pu.add_argument("--npcs", default="npcs.txt")
     pu.add_argument("-o", "--out", default="../psp/data")
-    pu.add_argument("--gmod", default=DEFAULT_GMOD)
+    pu.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pu.set_defaults(func=cmd_ui)
 
     pk = sub.add_parser("packdata", help="compress already-converted data in place (saves Memory Stick space)")
@@ -299,14 +342,33 @@ def main(argv=None):
     pst.add_argument("--data", default="../psp/data")
     pst.set_defaults(func=cmd_storage)
 
-    args = p.parse_args(argv)
-    import os
+    pfit = sub.add_parser("fitdata", help="build a playable data folder under a size budget (128 MB by default)")
+    pfit.add_argument("--data", default="../psp/data")
+    pfit.add_argument("--out", required=True, help="new folder to write (must not exist or be empty)")
+    pfit.add_argument("--budget-mb", type=float, default=128.0, help="size limit in MB (default 128)")
+    pfit.add_argument("--with-extras", action="store_true", help="include the low-detail extra-prop pack when it fits")
+    pfit.set_defaults(func=cmd_fitdata)
+
+    args = p.parse_args(raw_argv)
 
     # Without the game files every pack comes out empty and would overwrite good data
-    gmod = getattr(args, "gmod", None)
-    if gmod and not os.path.isdir(os.path.join(gmod, "garrysmod")):
-        sys.exit(f"GarrysMod not found at {gmod} (is the drive mounted? sudo mount -t drvfs D: /mnt/d)")
-    args.func(args)
+    if hasattr(args, "gmod"):
+        from . import steam
+
+        gmod = args.gmod if args.gmod is not None else steam.gmod_dir()
+        gmod = _caller_path(gmod) if args.gmod is not None else gmod
+        args.gmod = steam.normalize_gmod(gmod)
+        if not args.gmod or not os.path.isdir(os.path.join(args.gmod, "garrysmod")):
+            searched = "\n  ".join(steam.libraries())
+            shown = args.gmod or "(not found)"
+            sys.exit(
+                f"GarrysMod not found at {shown}.\n"
+                "Install Garry's Mod through Steam, or pass --gmod /path/to/GarrysMod or set GMOD_DIR.\n"
+                f"Steam libraries checked:\n  {searched}")
+    try:
+        args.func(args)
+    except FileNotFoundError as e:
+        sys.exit(f"error: {e}")
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ class PmapWriter:
         raise KeyError(sid)
 
     def write(self, path, compress=True):
-        """Writes the container, RPKZ-packed unless that would not make it smaller (compress=False: raw).
+        """Writes the container packed (RPKX/RPKZ) unless that would not make it smaller (compress=False: raw).
         Returns the stored size; self.raw_size and self.stored_size hold both sizes afterwards."""
         header_size = 16 + 16 * len(self.sections)
         ofs = _align(header_size)
