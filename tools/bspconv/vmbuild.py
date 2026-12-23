@@ -51,9 +51,9 @@ MAX_PALETTE = 96  # vmodel.c's limit
 
 # Baking rates: the long idles (breathing) are slow, the actions need more frames
 TIERS = {
-    "high": {"tex": 128, "max_tris": 700, "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
+    "high": {"tex": 128, "max_tris": 800, "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
     # PSP-1000: coarser LODs like GMod's Model Detail: Low, fewer triangles and slower, shorter animations
-    "low": {"tex": 64, "max_tris": 200, "root_lod": 2, "idle_fps": 4.0, "idle_max": 16, "fps": 10.0, "max": 24},
+    "low": {"tex": 64, "max_tris": 300, "root_lod": 2, "idle_fps": 4.0, "idle_max": 16, "fps": 10.0, "max": 24},
 }
 
 

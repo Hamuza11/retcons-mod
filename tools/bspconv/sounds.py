@@ -98,6 +98,10 @@ def decode_wav(data):
     if fmt is None or pcm is None:
         return None
     tag, channels, rate, _bps, block_align, bits = struct.unpack_from("<HHIIHH", fmt, 0)
+    if channels == 0:
+        return None
+    if tag == 0xFFFE and len(fmt) >= 26:  # WAVE_FORMAT_EXTENSIBLE: the real format is in the subformat GUID
+        tag = struct.unpack_from("<H", fmt, 24)[0]
     if tag == 1:
         if bits == 16:
             s = np.frombuffer(pcm[: len(pcm) // (2 * channels) * 2 * channels], dtype="<i2").astype(np.float32) / 32768.0
@@ -112,17 +116,52 @@ def decode_wav(data):
             ncoef = struct.unpack_from("<H", fmt, 20)[0]
             coefs = [struct.unpack_from("<hh", fmt, 22 + 4 * i) for i in range(ncoef)]
         s = _decode_msadpcm(pcm, channels, block_align, coefs) / 32768.0
+    elif tag == 3 and bits == 32:  # IEEE float WAV
+        s = np.frombuffer(pcm[: len(pcm) // (4 * channels) * 4 * channels], dtype="<f4").astype(np.float32)
+        s = s.reshape(-1, channels)
     else:
         return None
     return s.mean(axis=1), rate
 
 
+def _cubic_interp(samples, x):
+    """Catmull-Rom interpolation at fractional sample positions x."""
+    n = len(samples)
+    i1 = np.floor(x).astype(np.int64)
+    t = (x - i1).astype(np.float32)
+    i0 = np.clip(i1 - 1, 0, n - 1)
+    i1 = np.clip(i1, 0, n - 1)
+    i2 = np.clip(i1 + 1, 0, n - 1)
+    i3 = np.clip(i1 + 2, 0, n - 1)
+    p0, p1, p2, p3 = samples[i0], samples[i1], samples[i2], samples[i3]
+    return (p1 + 0.5 * t * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3
+            + t * (3.0 * (p1 - p2) + p3 - p0)))).astype(np.float32)
+
+
+def _lowpass(samples, ratio):
+    """Kaiser-windowed sinc low-pass at the new Nyquist before downsampling, to stop aliasing."""
+    fc = 0.5 * ratio  # cycles per source sample
+    taps = 47 if ratio < 0.9 else 31
+    k = np.arange(taps, dtype=np.float32) - (taps - 1) / 2.0
+    h = 2.0 * fc * np.sinc(2.0 * fc * k) * np.kaiser(taps, 8.6)
+    h = (h / h.sum()).astype(np.float32)
+    return np.convolve(samples.astype(np.float32, copy=False), h, mode="same")
+
+
 def resample(samples, src_rate, dst_rate):
     if src_rate == dst_rate or len(samples) == 0:
         return samples
-    n = int(len(samples) * dst_rate / src_rate)
-    x = np.linspace(0, len(samples) - 1, n)
-    return np.interp(x, np.arange(len(samples)), samples).astype(np.float32)
+    ratio = dst_rate / src_rate
+    s = samples.astype(np.float32, copy=False)
+    if ratio < 1.0:
+        s = _lowpass(s, ratio)
+    n = int(len(samples) * ratio)
+    if n <= 0:
+        return np.zeros(0, np.float32)
+    if n == 1:
+        return np.array([s[0]], np.float32)
+    x = np.linspace(0.0, len(s) - 1, n)
+    return _cubic_interp(s, x)
 
 
 def decode_mp3(data):

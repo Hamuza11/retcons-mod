@@ -547,6 +547,51 @@ def test_low_detail_root_lod():
     check(m.lod == 0 and total < 192, "low detail simplifies a single-LOD model to its budget")
 
 
+def test_qem_optimal_placement_and_seams():
+    def curved_mesh(n, bone_split=False):
+        verts, grid = [], []
+        for j in range(n + 1):
+            row = []
+            for i in range(n + 1):
+                x = -50 + 100 * i / n
+                y = -50 + 100 * j / n
+                z = 12 * math.cos(x * 0.05) * math.cos(y * 0.05) + 4 * math.sin(x * 0.11)
+                bone = 1 if bone_split and i < n // 2 else 0
+                row.append(len(verts))
+                verts.append((x, y, z, i / n, j / n, 0.0, 0.0, 1.0, bone))
+            grid.append(row)
+        tris = []
+        for j in range(n):
+            for i in range(n):
+                a, b = grid[j][i], grid[j][i + 1]
+                c, d = grid[j + 1][i], grid[j + 1][i + 1]
+                tris += [(a, c, b), (b, c, d)]
+        return {"material": "test/curved", "verts": verts, "lods": [tris]}
+
+    fs = MemoryFS()
+    curved = curved_mesh(12)
+    path = add_fixture(fs, "curved_qem", [part("body", [curved])], version=44)
+    orig = [v[:3] for v in curved["verts"]]
+    m = models.load_model(fs, path, 160)
+    total = validate_model(m, budget=160)
+    moved = [v[5:8] for mesh in m.meshes for v in mesh.verts
+             if min(sum((v[5 + k] - q[k]) ** 2 for k in range(3)) for q in orig) > 1e-6]
+    check(moved, "QEM places collapsed vertices at the optimal point, not only at endpoints")
+    check(total <= 160, "curved mesh decimates to its budget")
+
+    # Rigid-skinning boundary: vertices on different bones stay apart while decimating.
+    split = curved_mesh(12, bone_split=True)
+    path = add_fixture(fs, "curved_bones", [part("body", [split])], version=44)
+    m = models.load_model(fs, path, 160)
+    validate_model(m, budget=160)
+    mesh = m.meshes[0]
+    check(set(mesh.bones) == {0, 1}, "both sides of the bone seam survive")
+    cross = [math.dist(mesh.verts[a][5:], mesh.verts[b][5:])
+             for tri in mesh.tris for a, b in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0]))
+             if mesh.bones[a] != mesh.bones[b]]
+    check(cross and min(cross) > 1.0, "QEM does not collapse edges across a bone seam")
+
+
 def main():
     tests = [
         test_weapon_viewmodel,
@@ -555,6 +600,7 @@ def main():
         test_ragdoll_fixups,
         test_lod_fallbacks,
         test_low_detail_root_lod,
+        test_qem_optimal_placement_and_seams,
     ]
     for test in tests:
         test()

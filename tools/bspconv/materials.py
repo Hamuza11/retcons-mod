@@ -1,5 +1,7 @@
 """Resolves map material names to base textures and render flags, by reading VMT files."""
 
+import re
+
 from .vtf import Vtf
 
 
@@ -72,6 +74,8 @@ class Material:
         self.translucent = False
         self.nocull = False
         self.water = False
+        self.tint = None         # (r, g, b) multipliers 0..1 from $color / $color2
+        self.alpha = 1.0         # alpha multiplier from $alpha
         self.params = {}
 
 
@@ -80,6 +84,30 @@ def _truthy(v):
         return float(v) != 0.0
     except (TypeError, ValueError):
         return False
+
+
+def _parse_color(value):
+    if not isinstance(value, str):
+        return None
+    nums = []
+    for tok in re.split(r"[\s{}\[\],]+", value.strip()):
+        try:
+            nums.append(float(tok))
+        except ValueError:
+            pass
+    if len(nums) < 3:
+        return None
+    rgb = nums[:3]
+    if max(rgb) > 1.0:
+        rgb = [v / 255.0 for v in rgb]
+    return tuple(min(1.0, max(0.0, v)) for v in rgb)
+
+
+def _parse_alpha(value):
+    try:
+        return min(1.0, max(0.0, float(value)))
+    except (TypeError, ValueError):
+        return 1.0
 
 
 class MaterialLoader:
@@ -103,10 +131,13 @@ class MaterialLoader:
             if base is None:
                 return None, None
             merged = dict(base)
-            for section in ("insert", "replace"):
-                extra = params.get(section)
-                if isinstance(extra, dict):
-                    merged.update(extra)
+            extra = params.get("insert")
+            if isinstance(extra, dict):
+                for k, v in extra.items():
+                    merged.setdefault(k, v)
+            extra = params.get("replace")
+            if isinstance(extra, dict):
+                merged.update(extra)
             return base_shader, merged
         return shader, params
 
@@ -134,6 +165,7 @@ class MaterialLoader:
             iris = src.params.get("$iris") if src.shader == "eyes" else None
             m.base_texture = (iris or src.base_texture or "").lower().replace("\\", "/") or None
             m.eye = True
+            m.tint, m.alpha = getattr(src, "tint", None), getattr(src, "alpha", 1.0)
             self._cache[key] = m
             return m
         m = Material(key)
@@ -156,6 +188,9 @@ class MaterialLoader:
             m.translucent = _truthy(flat.get("$translucent"))
             m.nocull = _truthy(flat.get("$nocull"))
             m.water = m.shader == "water"
+            m.tint = _parse_color(flat.get("$color2", flat.get("$color")))
+            if "$alpha" in flat:
+                m.alpha = _parse_alpha(flat.get("$alpha"))
         self._cache[key] = m
         return m
 
@@ -173,10 +208,31 @@ class MaterialLoader:
             img = vtf.decode(vtf.pick_level(max_dim))
             if getattr(mat, "hue", 0.0):
                 img = self._turn_hue(img, mat.hue)
+            if getattr(mat, "tint", None):
+                img = self._tint(img, mat.tint)
+            alpha = getattr(mat, "alpha", 1.0)
+            if alpha < 0.999:
+                img = self._scale_alpha(img, alpha)
             return img
         except (ValueError, OSError) as e:
             print(f"  warning: {mat.base_texture}.vtf: {e}")
             return None
+
+    @staticmethod
+    def _tint(img, tint):
+        from PIL import Image
+
+        img = img.convert("RGBA")
+        bands = img.split()
+        rgb = [band.point(lambda x, m=m: min(255, int(x * m + 0.5))) for band, m in zip(bands[:3], tint)]
+        return Image.merge("RGBA", (*rgb, bands[3]))
+
+    @staticmethod
+    def _scale_alpha(img, strength):
+        img = img.convert("RGBA")
+        a = img.getchannel("A").point(lambda x: min(255, int(x * strength + 0.5)))
+        img.putalpha(a)
+        return img
 
     @staticmethod
     def _turn_hue(img, degrees):

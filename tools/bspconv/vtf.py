@@ -26,12 +26,17 @@ FMT_BGRX5551 = 18
 FMT_BGRA4444 = 19
 FMT_DXT1_ONEBITALPHA = 20
 FMT_BGRA5551 = 21
+FMT_UV88 = 22
+FMT_UVWQ8888 = 23
 FMT_RGBA16161616F = 24
+FMT_RGBA16161616 = 25
+FMT_UVLX8888 = 26
 
 _BPP = {
     FMT_RGBA8888: 4, FMT_ABGR8888: 4, FMT_RGB888: 3, FMT_BGR888: 3, FMT_RGB565: 2, FMT_I8: 1, FMT_IA88: 2,
     FMT_A8: 1, FMT_RGB888_BLUESCREEN: 3, FMT_BGR888_BLUESCREEN: 3, FMT_ARGB8888: 4, FMT_BGRA8888: 4,
-    FMT_BGRX8888: 4, FMT_BGR565: 2, FMT_BGRX5551: 2, FMT_BGRA4444: 2, FMT_BGRA5551: 2, FMT_RGBA16161616F: 8,
+    FMT_BGRX8888: 4, FMT_BGR565: 2, FMT_BGRX5551: 2, FMT_BGRA4444: 2, FMT_BGRA5551: 2, FMT_UV88: 2,
+    FMT_UVWQ8888: 4, FMT_RGBA16161616F: 8, FMT_RGBA16161616: 8, FMT_UVLX8888: 4,
 }
 _DXT_BLOCK = {FMT_DXT1: 8, FMT_DXT1_ONEBITALPHA: 8, FMT_DXT3: 16, FMT_DXT5: 16}
 
@@ -142,6 +147,18 @@ def _decode(fmt, raw, w, h):
         img = Image.new("RGBA", (w, h), (255, 255, 255, 255))
         img.putalpha(a)
         return img
+    if fmt in (FMT_UVWQ8888, FMT_UVLX8888):
+        return Image.frombytes("RGBA", (w, h), raw)
+    if fmt == FMT_UV88:
+        uv = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 2)
+        arr = np.zeros((h, w, 4), dtype=np.uint8)
+        arr[..., 0] = uv[..., 0]
+        arr[..., 1] = uv[..., 1]
+        arr[..., 3] = 255
+        return Image.fromarray(arr, "RGBA")
+    if fmt == FMT_RGBA16161616:
+        a = np.frombuffer(raw, dtype="<u2").reshape(h, w, 4).astype(np.float32) / 257.0
+        return Image.fromarray(np.clip(np.rint(a), 0, 255).astype(np.uint8), "RGBA")
 
     px = np.frombuffer(raw, dtype="<u2").reshape(h, w).astype(np.uint32)
     if fmt in (FMT_RGB565, FMT_BGR565):

@@ -595,8 +595,20 @@ def _qem_decimate(m, target):
     n = len(P)
     Q = np.zeros((n, 4, 4))
     vt = [set() for _ in range(n)]
-    edge_tris = {}
-    for ti, (a, b, c, mi, _t) in enumerate(tris):
+    edge_info = {}  # (a, b) -> [(triangle, corner attr at a, corner attr at b)]
+
+    def corner_attr(mesh, vi):
+        v = mesh.verts[vi]
+        bone = mesh.bones[vi] if vi < len(mesh.bones) else 0
+        return (v[0], v[1], v[2], v[3], v[4], bone)
+
+    def same_corner(x, y):
+        return (abs(x[0] - y[0]) < 1e-4 and abs(x[1] - y[1]) < 1e-4
+                and x[2] * y[2] + x[3] * y[3] + x[4] * y[4] > 0.999 and x[5] == y[5])
+
+    for ti, (a, b, c, mi, t) in enumerate(tris):
+        mesh = m.meshes[mi]
+        attrs = [corner_attr(mesh, t[k]) for k in range(3)]
         nrm = np.cross(P[b] - P[a], P[c] - P[a])
         area = np.linalg.norm(nrm)
         if area > 1e-12:
@@ -606,11 +618,25 @@ def _qem_decimate(m, target):
             Q[c] += np.outer(pl, pl) * area
         for x in (a, b, c):
             vt[x].add(ti)
-        for e in ((a, b), (b, c), (c, a)):
-            edge_tris.setdefault((min(e), max(e)), []).append(ti)
-    # Open edges and material borders: a plane through the edge, upright to its triangle, weighted heavily
-    for (a, b), ts in edge_tris.items():
-        if len(ts) == 1 or len({tris[t][3] for t in ts}) > 1:
+        p = (a, b, c)
+        for k in range(3):
+            ea, eb = p[k], p[(k + 1) % 3]
+            if ea < eb:
+                key, aa, ab = (ea, eb), attrs[k], attrs[(k + 1) % 3]
+            else:
+                key, aa, ab = (eb, ea), attrs[(k + 1) % 3], attrs[k]
+            edge_info.setdefault(key, []).append((ti, aa, ab))
+    # Open edges, material borders and UV/normal/bone seams: hold them with a plane through the edge,
+    # upright to its triangle, weighted heavily. This keeps texture seams, hard edges and skinning
+    # boundaries intact while the rest of the mesh decimates.
+    for (a, b), recs in edge_info.items():
+        ts = list(dict.fromkeys(r[0] for r in recs))
+        seam = (len(ts) == 1 or len({tris[t][3] for t in ts}) > 1
+                or any(ra[5] != rb[5] for _ti, ra, rb in recs))
+        if not seam:
+            ref_a, ref_b = recs[0][1], recs[0][2]
+            seam = any(not same_corner(ref_a, ra) or not same_corner(ref_b, rb) for _ti, ra, rb in recs[1:])
+        if seam:
             t = tris[ts[0]]
             tn = np.cross(P[t[1]] - P[t[0]], P[t[2]] - P[t[0]])
             d = P[b] - P[a]
@@ -623,29 +649,57 @@ def _qem_decimate(m, target):
                 Q[a] += w
                 Q[b] += w
 
-    def cost(u, v):  # u moves onto v
-        h = np.append(P[v], 1.0)
-        return float(h @ (Q[u] + Q[v]) @ h)
+    def edge_plan(a, b):
+        """(error, best position) for collapsing edge (a, b): an endpoint or the optimal point on it."""
+        q = Q[a] + Q[b]
+        pa, pb = P[a], P[b]
+        ha, hb = np.append(pa, 1.0), np.append(pb, 1.0)
+        best_pos = pa
+        best_cost = float(ha @ q @ ha)
+        cb = float(hb @ q @ hb)
+        if cb < best_cost:
+            best_pos, best_cost = pb, cb
+        A = q[:3, :3]
+        if abs(float(np.linalg.det(A))) > 1e-9:
+            try:
+                x = np.linalg.solve(A, -q[:3, 3])
+            except np.linalg.LinAlgError:
+                x = None
+            if x is not None and np.all(np.isfinite(x)):
+                d = pb - pa
+                dd = float(np.dot(d, d))
+                t = float(np.dot(x - pa, d)) / dd if dd > 1e-16 else 0.0
+                x = pa + d * min(1.0, max(0.0, t))  # keep it on the edge
+                hx = np.append(x, 1.0)
+                cx = float(hx @ q @ hx)
+                if cx < best_cost:
+                    best_pos, best_cost = x, cx
+        return max(0.0, best_cost), best_pos
 
     heap = []
-    for a, b in edge_tris:
-        heapq.heappush(heap, (cost(a, b), a, b))
-        heapq.heappush(heap, (cost(b, a), b, a))
+    for a, b in edge_info:
+        c, _x = edge_plan(a, b)
+        heapq.heappush(heap, (c, a, b))
     alive_v = [True] * n
     alive_t = [True] * len(tris)
     live = len(tris)
 
-    def flips(u, v):
-        for ti in vt[u]:
-            t = tris[ti]
-            if v in t[:3]:
+    def flips(u, v, pos):
+        for ti in set(vt[u]) | set(vt[v]):
+            if not alive_t[ti]:
                 continue
+            t = tris[ti]
+            if u in t[:3] and v in t[:3]:
+                continue  # this triangle collapses away
             p = [P[x] for x in t[:3]]
             before = np.cross(p[1] - p[0], p[2] - p[0])
-            p = [P[v] if x == u else P[x] for x in t[:3]]
-            after = np.cross(p[1] - p[0], p[2] - p[0])
-            lb, la = np.linalg.norm(before), np.linalg.norm(after)
-            if la < 1e-9 or (lb > 1e-9 and np.dot(before, after) < 0.2 * lb * la):
+            lb = float(np.linalg.norm(before))
+            if lb <= 1e-12:
+                continue
+            q = [pos if x == u or x == v else P[x] for x in t[:3]]
+            after = np.cross(q[1] - q[0], q[2] - q[0])
+            la = float(np.linalg.norm(after))
+            if la < 1e-9 or float(np.dot(before, after)) < 0.2 * lb * la:
                 return True
         return False
 
@@ -653,11 +707,14 @@ def _qem_decimate(m, target):
         c, u, v = heapq.heappop(heap)
         if not (alive_v[u] and alive_v[v]) or not any(v in tris[ti][:3] for ti in vt[u]):
             continue
-        if abs(c - cost(u, v)) > 1e-6 * max(1.0, abs(c)):
+        c_now, pos = edge_plan(u, v)
+        if abs(c - c_now) > 1e-6 * max(1.0, abs(c)):
             continue  # stale: the quadrics changed since this was queued
-        if flips(u, v):
+        if flips(u, v, pos):
             continue
         for ti in list(vt[u]):
+            if not alive_t[ti]:
+                continue
             t = tris[ti]
             if v in t[:3]:
                 alive_t[ti] = False
@@ -671,11 +728,13 @@ def _qem_decimate(m, target):
                 vt[v].add(ti)
         vt[u].clear()
         alive_v[u] = False
+        P[v] = pos
         Q[v] += Q[u]
-        nbrs = {x for ti in vt[v] for x in tris[ti][:3]} - {v}
+        nbrs = {x for ti in vt[v] if alive_t[ti] for x in tris[ti][:3]} - {v}
         for x in nbrs:
-            heapq.heappush(heap, (cost(x, v), x, v))
-            heapq.heappush(heap, (cost(v, x), v, x))
+            if alive_v[x]:
+                c1, _x1 = edge_plan(x, v)
+                heapq.heappush(heap, (c1, x, v))
 
     # Back into meshes: a vertex per (corner's own vertex, where it now is)
     for mi, mesh in enumerate(m.meshes):

@@ -120,7 +120,7 @@ def collect(bsp, fs, out_pack_path, tier, log=print, tex_size=None):
         if e.get("classname") in ("prop_dynamic", "prop_dynamic_override") and path not in static_paths:
             posed.setdefault(path, e.get("DefaultAnim", "").strip())
 
-    budget = {"high": 450, "low": 120}[tier]
+    budget = {"high": 500, "low": 180}[tier]
     found = build_pack(wanted, None, out_pack_path, tier, log=lambda *_: None, fs=fs, max_tris=budget,
                        tex_size=tex_size or {"high": 64, "low": 32}[tier], posed=posed)
     index = {path: v[0] for path, v in found.items()}

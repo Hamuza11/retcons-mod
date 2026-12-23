@@ -19,9 +19,9 @@ PPAK_MAGIC = b"PPAK"
 PPAK_VERSION = 1
 
 TIERS = {
-    "high": {"tex": 128, "max_tris": 700, "root_lod": 0},
+    "high": {"tex": 128, "max_tris": 800, "root_lod": 0},
     # PSP-1000: coarser LODs like GMod's Model Detail: Low, and a lower triangle budget
-    "low": {"tex": 64, "max_tris": 180, "root_lod": 2},
+    "low": {"tex": 64, "max_tris": 300, "root_lod": 2},
 }
 
 

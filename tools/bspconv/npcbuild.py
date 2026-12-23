@@ -169,11 +169,11 @@ VOICES = ["", "male", "female", "combine", "metro", "zombie", "fastzombie", "poi
 
 
 TIERS = {
-    "high": {"tex": 128, "max_tris": 900, "root_lod": 0, "fps": 15.0, "max_frames": 48},
+    "high": {"tex": 128, "max_tris": 1000, "root_lod": 0, "fps": 15.0, "max_frames": 48},
     # PSP-1000: coarser LODs like GMod's Model Detail: Low, fewer triangles and slower, shorter animations
-    "low": {"tex": 64, "max_tris": 300, "root_lod": 2, "fps": 12.0, "max_frames": 32},
+    "low": {"tex": 64, "max_tris": 450, "root_lod": 2, "fps": 12.0, "max_frames": 32},
     # The PS2's: low detail, but with the ragdoll-only characters (they have no animations, so they're small)
-    "ps2": {"tex": 64, "max_tris": 300, "root_lod": 2, "fps": 12.0, "max_frames": 32, "ragdolls": True},
+    "ps2": {"tex": 64, "max_tris": 450, "root_lod": 2, "fps": 12.0, "max_frames": 32, "ragdolls": True},
 }
 # npcs.txt game=NAME: the game folder searched first for its model, materials and physics (mounted games'
 # models can share a name with HL2's, e.g. Half-Life: Source's models/barney.mdl)
