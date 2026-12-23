@@ -19,15 +19,80 @@ def _caller_path(path):
     return path
 
 
-def _resolve_bsp(path, gmod=None):
+def _resolve_bsp(path, gmod=None, missing_ok=False):
     from . import steam
 
     for candidate in (_caller_path(path), path):
         found = steam.resolve_game_file(candidate, gmod=gmod)
         if found:
             return found
+    if missing_ok:
+        return None
     raise FileNotFoundError(
         f"map not found: {path} (use a full path, or check that your Steam library is where Steam keeps it)")
+
+
+def _read_map_list(path):
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if line:
+                yield line
+
+
+def _map_game(path):
+    """The game folder a maps.txt path starts with (``Half-Life 2``, ``GarrysMod``), for skip notes."""
+    norm = path.replace("\\", "/")
+    lower = norm.lower()
+    marker = "/steamapps/common/"
+    if marker in lower:
+        norm = norm[lower.index(marker) + len(marker):]
+    elif os.path.isabs(norm):
+        return "(local path)"
+    return norm.split("/", 1)[0] if "/" in norm else "(no game folder)"
+
+
+def _installed_maps(maps_path, gmod=None):
+    """(found, skipped) for a maps.txt-style list: [(line, full path)] and {game folder: count}."""
+    found, skipped = [], {}
+    for line in _read_map_list(maps_path):
+        path = _resolve_bsp(line, gmod=gmod, missing_ok=True)
+        if path:
+            found.append((line, path))
+        else:
+            game = _map_game(line)
+            skipped[game] = skipped.get(game, 0) + 1
+    return found, skipped
+
+
+def _log_skipped(skipped):
+    if not skipped:
+        return
+    detail = ", ".join(f"{game} ({count})" for game, count in skipped.items())
+    print(f"skipped {sum(skipped.values())} map(s) from games not installed: {detail}")
+
+
+def _map_base(bsp):
+    from .goldsrc import is_goldsrc
+
+    base = os.path.splitext(os.path.basename(bsp))[0]
+    if is_goldsrc(bsp):
+        base = "hl1_" + base  # Half-Life's maps share names with Half-Life: Source's
+    return base
+
+
+def _convert_bsp(bsp, gmod, out_dir, tier, base):
+    from .convert import convert_map
+    from .nav import nav_for_map
+
+    os.makedirs(out_dir, exist_ok=True)
+    tiers = ["high", "low"] if tier == "both" else [tier]
+    for t in tiers:
+        suffix = "" if t == "high" else ".low"
+        out = os.path.join(out_dir, f"{base}{suffix}.pmap")
+        print(f"{base} [{t}]")
+        convert_map(bsp, gmod, out, t)
+    print(nav_for_map(bsp, out_dir))
 
 
 def cmd_info(args):
@@ -82,24 +147,32 @@ def cmd_info(args):
 
 
 def cmd_convert(args):
-    from .convert import convert_map
+    if args.bsp and args.maps is not None:
+        sys.exit("error: give either a map path or --maps, not both")
+    if not args.bsp and args.maps is None:
+        sys.exit("error: give a map path, or --maps [LIST]")
+    if args.maps is not None:
+        found, skipped = _installed_maps(args.maps, args.gmod)
+        _log_skipped(skipped)
+        if not found:
+            print(f"no installed maps in {args.maps}")
+            return
+        for _line, bsp in found:
+            _convert_bsp(bsp, args.gmod, args.out, args.tier, _map_base(bsp))
+        return
+    bsp = _resolve_bsp(args.bsp, args.gmod)
+    _convert_bsp(bsp, args.gmod, args.out, args.tier, _map_base(bsp))
 
-    args.bsp = _resolve_bsp(args.bsp, args.gmod)
-    os.makedirs(args.out, exist_ok=True)
-    from .goldsrc import is_goldsrc
 
-    base = os.path.splitext(os.path.basename(args.bsp))[0]
-    if is_goldsrc(args.bsp):
-        base = "hl1_" + base  # Half-Life's maps share names with Half-Life: Source's
-    tiers = ["high", "low"] if args.tier == "both" else [args.tier]
-    for t in tiers:
-        suffix = "" if t == "high" else ".low"
-        out = os.path.join(args.out, f"{base}{suffix}.pmap")
-        print(f"{base} [{t}]")
-        convert_map(args.bsp, args.gmod, out, t)
-    from .nav import nav_for_map
-
-    print(nav_for_map(args.bsp, args.out))
+def cmd_maps(args):
+    """Check which maps in the list are installed (maps from games you do not have are skipped)."""
+    found, skipped = _installed_maps(args.maps, args.gmod)
+    if args.installed:
+        for line, _bsp in found:
+            print(line)
+        return
+    print(f"{len(found)} installed, {sum(skipped.values())} skipped")
+    _log_skipped(skipped)
 
 
 def cmd_nav(args):
@@ -111,12 +184,11 @@ def cmd_nav(args):
     if args.bsp:
         paths = [_resolve_bsp(args.bsp)]
     else:
-        paths = []
-        with open(args.maps) as f:
-            for line in f:
-                line = line.split("#", 1)[0].strip()
-                if line:
-                    paths.append(_resolve_bsp(line))
+        found, skipped = _installed_maps(args.maps)
+        _log_skipped(skipped)
+        paths = [path for _line, path in found]
+    if not paths:
+        return
     with Pool(args.jobs) as pool:
         for msg in pool.starmap(nav_for_map, [(p, args.out) for p in paths]):
             print(msg, flush=True)
@@ -267,11 +339,20 @@ def main(argv=None):
     pi.set_defaults(func=cmd_info)
 
     pc = sub.add_parser("convert", help="convert a BSP to .pmap for the PSP")
-    pc.add_argument("bsp")
+    pc.add_argument("bsp", nargs="?", help="a map path, or a path relative to steamapps/common")
+    pc.add_argument("--maps", nargs="?", const="maps.txt", default=None,
+                    help="convert every map in this list that is installed (default: maps.txt); maps from "
+                         "games you do not have are skipped")
     pc.add_argument("-o", "--out", default="../psp/data/maps")
     pc.add_argument("--tier", choices=["high", "low", "both"], default="both")
     pc.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pc.set_defaults(func=cmd_convert)
+
+    pm = sub.add_parser("maps", help="check which maps in maps.txt are installed")
+    pm.add_argument("--maps", default="maps.txt")
+    pm.add_argument("--installed", action="store_true", help="print only the installed map paths, one per line")
+    pm.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
+    pm.set_defaults(func=cmd_maps)
 
     pg = sub.add_parser("nav", help="build NPC navigation graphs (.pnav) for converted maps, from their info_nodes")
     pg.add_argument("bsp", nargs="?", help="one map (default: every map in --maps)")

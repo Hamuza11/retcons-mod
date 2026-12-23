@@ -117,7 +117,11 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
         tex_records.append((pt.width, pt.height, len(pt.levels), flags, clut, lv))
         return tex_index[path]
 
-    arms_file = StudioFile(fs, VM_ARMS)
+    try:
+        arms_file = StudioFile(fs, VM_ARMS)
+    except (ValueError, struct.error) as e:
+        log(f"  skip vmodels: {e} (using the prop pack's still weapon models instead)")
+        return
     for mdl, label, _shape, flags in prop_list:
         vm = VM_OPTS.get((mdl, label))
         if not vm or not vm.get("vm"):

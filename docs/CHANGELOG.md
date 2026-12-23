@@ -50,7 +50,9 @@ another protocol don't show up in Join Game or Online Servers.
   now uses paths relative to `steamapps/common`, so the same list works on any Steam location. Use `--gmod` or
   `GMOD_DIR` for a GarrysMod folder outside Steam, and `STEAM_LIBRARY`/`STEAM_LIBRARIES` for extra libraries.
   Fonts fall back to DejaVu or Liberation from Ubuntu packages, and the launcher resolves relative paths from
-  the folder where you ran it. WSL is no longer needed.
+  the folder where you ran it. WSL is no longer needed. `rebuild_all.sh`, `convert_new.sh` and `nav` skip
+  maps from games you do not have installed (with a note), and `bspconv convert --maps [LIST]` converts the
+  installed maps in a list, so Garry's Mod alone is enough to build.
 - **Harder compression (RPKX):** whole data files and individual extra-prop, icon and thumbnail blobs are
   now packed with LZMA1 preset 9 extreme (up to a 16 MB dictionary) when that makes them smaller, using a
   24-byte `RPKX` header (size, CRC-32, flags, LZMA properties) and a raw LZMA1 stream. `RPKZ` (zlib) is

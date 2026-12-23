@@ -4,12 +4,7 @@
 # Close PPSSPP first: it locks EBOOT.PBP while the game runs.
 set -e
 cd "$(dirname "$0")"
-while IFS= read -r line; do
-  line="${line%%#*}"
-  line="$(echo "$line" | sed 's/[[:space:]]*$//')"
-  [ -z "$line" ] && continue
-  python3 -m bspconv convert "$line"
-done < maps.txt
+python3 -m bspconv convert --maps maps.txt
 python3 -m bspconv workshop --all --no-ui  # maps from your GMod Workshop downloads (none: nothing to do)
 python3 -m bspconv props
 python3 -m bspconv vmodels

@@ -1,6 +1,7 @@
 # Maps to convert, one .bsp path per line. Paths are relative to the Steam library's steamapps/common
 # folder, so they work wherever Steam is installed. A full local path works too. Maps from other
 # Source games work as well: their own textures and models are found automatically next to the map.
+# Maps from games you do not have installed are skipped when converting the whole list.
 GarrysMod/garrysmod/maps/gm_flatgrass.bsp
 GarrysMod/garrysmod/maps/gm_construct.bsp
 

@@ -19,12 +19,14 @@ convert_one() {
 }
 export -f convert_one
 
-grep -v '^\s*#' maps.txt | sed 's/[[:space:]]*$//' | grep -v '^$' | while IFS= read -r line; do
+map_list="$(python3 -m bspconv maps --installed)" || exit 1
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
   name="$(basename "$line" .bsp)"
   case "$line" in Half-Life/*|*/Half-Life/*) name="hl1_$name" ;; esac
   [ "$FORCE" != "all" ] && [ -f "../psp/data/maps/$name.pmap" ] && [ -f "../psp/data/maps/$name.low.pmap" ] && continue
   printf '%s\0' "$line"
-done | xargs -0 -P "$JOBS" -I{} bash -c 'convert_one "$1"' _ {}
+done <<< "$map_list" | xargs -0 -r -P "$JOBS" -I{} bash -c 'convert_one "$1"' _ {}
 
 python3 -m bspconv ui | grep 'ui:'
 echo "All done."

@@ -353,6 +353,9 @@ start the game again to play it.
 | Day of Defeat: Source | `dod_` maps |
 | Team Fortress 2 | 22 official maps, one or more of each mode: 2Fort, Turbine, Dustbowl, Granary, Badwater, Gold Rush, Viaduct, Hydro, Hightower, Doomsday, Mannworks and more |
 
+Maps from games you do not have installed are skipped with a note when you build, so Garry's Mod alone gives
+you `gm_construct`, `gm_flatgrass` and your Workshop maps.
+
 **Workshop maps:** `tools/bspconv.sh workshop` converts the maps in your GMod Workshop downloads too (Steam keeps
 them in `steamapps/workshop/content/4000`, in the library GMod is in). Each addon with maps in it is unpacked once
 into `tools/workshop_cache`, and its maps find their textures and models as they would in GMod: in the map
@@ -488,7 +491,7 @@ tar -xzf pspdev-ubuntu-latest-x86_64.tar.gz
 
 **Install the games** through Steam: Garry's Mod at least. Half-Life 2, Half-Life (and Half-Life: Source),
 Team Fortress 2, Counter-Strike: Source and Day of Defeat: Source add their maps, props and characters if you
-have them.
+have them. You can build with Garry's Mod alone: maps from games you do not have are skipped.
 
 **Steam location.** The converter finds Steam's libraries by itself: `~/.local/share/Steam`,
 `~/.steam/steam`, Flatpak and Snap Steam folders, and any extra library listed in
@@ -513,9 +516,9 @@ Close PPSSPP first: it locks the EBOOT while it runs. In Ubuntu, in the `retcons
 bash tools/rebuild_all.sh
 ```
 
-It converts every map in [tools/maps.txt](tools/maps.txt) (about 250, so expect a few hours) and the maps in your
-GMod Workshop downloads, builds the
-packs in `psp/data/` (props, characters, first-person weapons, sounds, fonts and icons), then compiles
+It converts every map in [tools/maps.txt](tools/maps.txt) that you have installed (about 250 with all the games,
+so expect a few hours; maps from games you do not have are skipped) and the maps in your GMod Workshop downloads,
+builds the packs in `psp/data/` (props, characters, first-person weapons, sounds, fonts and icons), then compiles
 `psp/EBOOT.PBP`. The extra props from the other games are a separate, longer step:
 
 ```bash
@@ -554,6 +557,8 @@ folder:
 | The folder to copy to a PSP | `bash psp/make_release.sh [--dev] [--update] [--since DATE]` | `psp/EBOOT.PBP`, `psp/data/` |
 | A GitHub release | `bash psp/publish_release.sh [--repo OWNER/REPO]` | `psp/EBOOT.PBP`, `docs/CHANGELOG.md` |
 | One map | `tools/bspconv.sh convert <path to map.bsp>` | a `.bsp` (full path, or relative to `steamapps/common`) |
+| Every installed map in the list | `tools/bspconv.sh convert --maps [LIST]` | `tools/maps.txt` |
+| Which maps in the list are installed | `tools/bspconv.sh maps [--installed]` | Steam libraries |
 | Maps you've added to the list | `tools/convert_new.sh [jobs] [all]` | `tools/maps.txt` |
 | Maps from your GMod Workshop downloads | `tools/bspconv.sh workshop [--list] [--all]` | Steam's Workshop folder |
 | NPC navigation, for maps already converted | `tools/bspconv.sh nav` | each map's `info_node`s |
