@@ -524,6 +524,29 @@ def test_lod_fallbacks():
     check(models.load_model(fs, "models/test/missing.mdl", 20) is None, "missing model returns None")
 
 
+def test_low_detail_root_lod():
+    fs = MemoryFS()
+    parts = [part("prop", [box_mesh("props/crate", (-0.5, -0.5, -0.5, 0.5, 0.5, 0.5), 4, [4, 2, 1])])]
+    path = add_fixture(fs, "low_detail", parts, version=44)
+    m = models.load_model(fs, path, 100, root_lod=2)
+    validate_model(m)
+    check(m.lod == 2 and m.tris == 12, "low detail starts from LOD 2 like Model Detail: Low")
+    m = models.load_model(fs, path, 100, root_lod=1)
+    validate_model(m)
+    check(m.lod == 1 and m.tris == 48, "root_lod 1 starts from LOD 1")
+    m = models.load_model(fs, path, 100, root_lod=9)
+    validate_model(m)
+    check(m.lod == 2 and m.tris == 12, "root_lod past the last LOD uses the coarsest LOD")
+    m = models.load_model(fs, path, 6, root_lod=2)
+    total = validate_model(m, budget=6)
+    check(total < 12, "low detail still simplifies past its triangle budget")
+    single = [part("prop", [box_mesh("props/single", (-0.5, -0.5, -0.5, 0.5, 0.5, 0.5), 4, [4])])]
+    path = add_fixture(fs, "low_single", single, version=44)
+    m = models.load_model(fs, path, 60, root_lod=2)
+    total = validate_model(m, budget=60)
+    check(m.lod == 0 and total < 192, "low detail simplifies a single-LOD model to its budget")
+
+
 def main():
     tests = [
         test_weapon_viewmodel,
@@ -531,6 +554,7 @@ def main():
         test_portal2_prop_v49,
         test_ragdoll_fixups,
         test_lod_fallbacks,
+        test_low_detail_root_lod,
     ]
     for test in tests:
         test()

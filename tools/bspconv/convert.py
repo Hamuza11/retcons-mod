@@ -25,8 +25,8 @@ TIERS = {
     # lighting varies. light_error: allowed vertex-lighting error (0-255). disp_power: max displacement detail.
     "high": {"id": 1, "tex": 128, "grid_min": 128.0, "grid_max": 512.0, "light_error": 14.0, "disp_power": 3,
              "cell": 1024.0, "fog_end": 6000.0, "sky": 256},
-    "low": {"id": 0, "tex": 64, "grid_min": 256.0, "grid_max": 512.0, "light_error": 24.0, "disp_power": 2,
-            "cell": 1024.0, "fog_end": 4000.0, "sky": 128},
+    "low": {"id": 0, "tex": 64, "grid_min": 256.0, "grid_max": 1024.0, "light_error": 32.0, "disp_power": 2,
+            "cell": 1024.0, "fog_end": 4000.0, "sky": 64},
 }
 
 # Half-Life: Source keeps the original game's textures: 8-bit, nearly all 256 or smaller, so they fit the

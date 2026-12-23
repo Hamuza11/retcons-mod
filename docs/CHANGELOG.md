@@ -73,6 +73,15 @@ another protocol don't show up in Join Game or Online Servers.
 - **Low-only fallback fixed:** when only low-detail data was installed, full-detail PSPs could not find
   `sounds.psnd` or `vmodels.pvmd`; `audio.c` and `vmodel.c` now fall back to the other detail file
   correctly, matching maps, prop packs, extra props and NPCs.
+- **Ubuntu release scripts:** `psp/make_release.sh` and `psp/publish_release.sh` make the release and update
+  folders and publish the GitHub release without PowerShell. They take `--dev`, `--update`, `--since DATE`,
+  `--folder NAME`, `--max-mb N` and `--repo OWNER/REPO`; the PowerShell scripts still work on Windows.
+- **PSP-1000 detail like Model Detail: Low:** the low-detail packs now start from a coarser LOD (`root_lod=2`,
+  like Source's `r_rootlod`) for core props, map props, extra props, NPCs and first-person weapons, with lower
+  triangle budgets (props 300 to 180, map props 180 to 120, NPCs 450 to 300, weapons 300 to 200), lower NPC
+  and weapon animation rates and fewer frames, and coarser low-detail maps (grid 256-1024, lighting error 24
+  to 32, skybox 128 to 64). Prop and NPC textures stay half size and sounds stay 16 kHz. Rebuild the
+  low-detail files to get it; formats and `GAME_DATA_VERSION` are unchanged.
 - **Compatibility:** the 1.18.0 engine reads raw, `RPKZ` and `RPKX` data; older engines cannot read
   `RPKX`, so keep a copy of old data if you may go back to a pre-1.18.0 engine. Game data version is now
   3; 1.18.0 releases tell PSPs with older data to update their data on the PC.

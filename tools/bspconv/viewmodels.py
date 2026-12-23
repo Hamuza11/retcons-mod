@@ -45,9 +45,9 @@ def _apply(mat, v):
     return (v[0], v[1], n[0] / ln, n[1] / ln, n[2] / ln, p[0], p[1], p[2])
 
 
-def load_viewmodel(fs, mdl_path, arms_path, max_tris, skin=0, arms_tris=None):
+def load_viewmodel(fs, mdl_path, arms_path, max_tris, skin=0, arms_tris=None, root_lod=0):
     """The weapon (and arms, if given) posed at its idle frame. None if the model can't be read."""
-    weapon = load_model(fs, mdl_path, max_tris, skin)
+    weapon = load_model(fs, mdl_path, max_tris, skin, root_lod=root_lod)
     if weapon is None:
         return None
     sk = Skeleton(fs, mdl_path)
@@ -66,7 +66,7 @@ def load_viewmodel(fs, mdl_path, arms_path, max_tris, skin=0, arms_tris=None):
         out.meshes.append(nm)
 
     if arms_path:
-        arms = load_model(fs, arms_path, arms_tris or max_tris, 0)
+        arms = load_model(fs, arms_path, arms_tris or max_tris, 0, root_lod=root_lod)
         if arms is not None:
             af = StudioFile(fs, arms_path)
             by_name = {b.name: i for i, b in enumerate(sk.bones)}
@@ -100,19 +100,19 @@ def load_viewmodel(fs, mdl_path, arms_path, max_tris, skin=0, arms_tris=None):
     return out
 
 
-def load_arms_only(fs, anim_path, arms_path, max_tris):
+def load_arms_only(fs, anim_path, arms_path, max_tris, root_lod=0):
     """Just the arms, posed by an animation-only model (GMod's c_arms.mdl and its fists idle)."""
     sk = Skeleton(fs, anim_path)
     found = _idle(sk)
     if not found:
         return None
-    return _pose_arms(fs, sk, found, arms_path, max_tris)
+    return _pose_arms(fs, sk, found, arms_path, max_tris, root_lod)
 
 
-def _pose_arms(fs, sk, found, arms_path, max_tris):
+def _pose_arms(fs, sk, found, arms_path, max_tris, root_lod=0):
     pose = sk.local_pose(found[0], found[1], 0.0)
     world = _world_matrices(sk, pose)
-    arms = load_model(fs, arms_path, max_tris, 0)
+    arms = load_model(fs, arms_path, max_tris, 0, root_lod=root_lod)
     if arms is None:
         return None
     af = StudioFile(fs, arms_path)

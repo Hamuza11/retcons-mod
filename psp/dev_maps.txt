@@ -1,4 +1,5 @@
-# The maps in the development build (make_release.ps1 -Dev): a few of each game's, chosen to test the main
+# The maps in the development build (make_release.sh --dev; on Windows make_release.ps1 -Dev): a few of each
+# game's, chosen to test the main
 # features, about 223 MB of maps (the whole build about 470 MB, under 500). One map name per line.
 
 # Sandbox (gm_construct_13 comes with gm_construct)

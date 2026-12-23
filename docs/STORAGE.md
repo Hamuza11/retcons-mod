@@ -145,6 +145,10 @@ budget allows.
 
 ## Using only low-detail files
 
+The low-detail files are the PSP-1000's: lower-poly models that start from a coarser LOD (like GMod's
+Model Detail: Low), lower triangle budgets and animation rates for NPCs and first-person weapons,
+coarser map geometry, half-size textures and 16 kHz sound.
+
 Full-detail files are optional: when the full-detail file of a pair is missing, the engine falls
 back to the low-detail file. To use only low-detail data (less space on the card and quicker
 copies, at PSP-1000 detail), delete the full-detail file of each pair and keep the `.low` file:

@@ -168,9 +168,13 @@ VOICES = ["", "male", "female", "combine", "metro", "zombie", "fastzombie", "poi
           "sniper", "spy"]
 
 
-TIERS = {"high": {"tex": 128, "max_tris": 900}, "low": {"tex": 64, "max_tris": 450},
-         # The PS2's: low detail, but with the ragdoll-only characters (they have no animations, so they're small)
-         "ps2": {"tex": 64, "max_tris": 450, "ragdolls": True}}
+TIERS = {
+    "high": {"tex": 128, "max_tris": 900, "root_lod": 0, "fps": 15.0, "max_frames": 48},
+    # PSP-1000: coarser LODs like GMod's Model Detail: Low, fewer triangles and slower, shorter animations
+    "low": {"tex": 64, "max_tris": 300, "root_lod": 2, "fps": 12.0, "max_frames": 32},
+    # The PS2's: low detail, but with the ragdoll-only characters (they have no animations, so they're small)
+    "ps2": {"tex": 64, "max_tris": 300, "root_lod": 2, "fps": 12.0, "max_frames": 32, "ragdolls": True},
+}
 # npcs.txt game=NAME: the game folder searched first for its model, materials and physics (mounted games'
 # models can share a name with HL2's, e.g. Half-Life: Source's models/barney.mdl)
 from .steam import game_dir
@@ -269,9 +273,12 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
         skin = int(opts.get("skin", "0") or 0)
         try:
             sk = Skeleton(fs, mdl)
-            # npcs.txt decimate: a model with no low LODs of its own gets simplified to the budget (edge collapse)
-            m = load_model(fs, mdl, tier["max_tris"], skin=skin, decimate="qem" if "decimate" in opts else False,
-                           bodygroups={"headcrab": 1} if "headcrabs" in opts else None)
+            # npcs.txt decimate: a model with no low LODs of its own gets simplified to the budget (edge collapse);
+            # the low-detail tier always simplifies to its budget when needed
+            m = load_model(fs, mdl, tier["max_tris"], skin=skin,
+                           decimate="qem" if ("decimate" in opts or tier["root_lod"]) else False,
+                           bodygroups={"headcrab": 1} if "headcrabs" in opts else None,
+                           root_lod=tier["root_lod"])
         except (ValueError, struct.error, IndexError, KeyError) as e:
             log(f"  skip {mdl}: {e}")
             continue
@@ -390,6 +397,8 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
         seq_ids = []
         baked = []
         acts = WEAPON_ACTS.get(opts.get("weapon", ""), {})
+        bake_fps = tier.get("fps", BAKE_FPS)
+        max_frames = tier.get("max_frames", MAX_FRAMES)
         for kind in KINDS:
             # Ragdoll-only characters are only ever posed by the ragdoll (from the bind pose)
             found = None if ragdoll_only else sk.find(kind, acts.get(kind, ()))
@@ -405,8 +414,8 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
                 if run and run[0] == fi and run[1].o == desc.o:
                     rate = 0.5
             duration = max(1, desc.num_frames - 1) / desc.fps
-            nframes = max(1, min(MAX_FRAMES, int(round(duration * BAKE_FPS)) + (0 if loop else 1)))
-            fps = nframes / duration if duration > 0 else BAKE_FPS
+            nframes = max(1, min(max_frames, int(round(duration * bake_fps)) + (0 if loop else 1)))
+            fps = nframes / duration if duration > 0 else bake_fps
             first = counts["mat"]
             for i in range(nframes):
                 frame_f = min(desc.num_frames - 1, i / fps * desc.fps)

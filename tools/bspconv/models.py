@@ -1,7 +1,8 @@
 """Reader for Source studio models (.mdl + .vvd + .dx90.vtx) with prop physics info from .phy.
 
 It extracts one static mesh per model (body part 0 / sub-model 0 / skin 0), picking the most
-detailed LOD that fits a triangle budget, since the PSP can't afford full-detail props.
+detailed LOD that fits a triangle budget, since the PSP can't afford full-detail props. The PSP-1000's
+low-detail packs pass root_lod=2, like Source's r_rootlod (Model Detail: Low), to start from a coarser LOD.
 """
 
 import re
@@ -261,10 +262,13 @@ def _phy_mass(phy):
         return None
 
 
-def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None):
+def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None, root_lod=0):
     """bodygroups: {bodypart name prefix: sub-model index} to show other than each bodypart's first
     (e.g. {"headcrab": 1} puts the headcrab on a zombie). Meshes remember their bodypart in .group.
-    force_lod: that LOD whatever its size (None if the model has no such LOD), never decimated."""
+    force_lod: that LOD whatever its size (None if the model has no such LOD), never decimated.
+    root_lod: the LOD to start from, like Source's r_rootlod (2 = Model Detail: Low; 0 = the most
+    detailed LOD that fits). It is clamped to the model's valid LODs; models with no coarser LOD get
+    simplified to max_tris when they are over it."""
     mdl = fs.read(mdl_path)
     if mdl is None or mdl[:4] != b"IDST":
         return None
@@ -400,7 +404,9 @@ def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, f
         chosen = force_lod
         decimate = False
     else:
-        fitting = [lod for lod in valid_lods if lod_counts[lod] <= max_tris]
+        # Low detail starts at a coarser LOD (root_lod), clamped to the coarsest one the model has.
+        start = max(0, min(int(root_lod), max(valid_lods)))
+        fitting = [lod for lod in valid_lods if lod >= start and lod_counts[lod] <= max_tris]
         if fitting:
             chosen = fitting[0]
         else:
@@ -470,7 +476,7 @@ def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, f
     pts = [v[5:8] for mesh in m.meshes for v in mesh.verts]
     m.mins = tuple(min(p[k] for p in pts) for k in range(3))
     m.maxs = tuple(max(p[k] for p in pts) for k in range(3))
-    if m.tris > max_tris * 1.5 and decimate:
+    if m.tris > max_tris * (1.0 if root_lod > 0 else 1.5) and decimate:
         _decimate(m, max_tris)
     _fix_winding(m)
     return m

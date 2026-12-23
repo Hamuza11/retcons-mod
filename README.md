@@ -58,7 +58,7 @@ contain it are for your own use. Don't share them.
 | System | RAM for games | Files used |
 |---|---|---|
 | PSP-2000 / 3000 / Go / Street (primary) | ~52 MB | full detail: `name.pmap`, `props.ppak`, `npcs.pnpc`, `sounds.psnd` |
-| PSP-1000 | ~24 MB | `*.low.*`: half-size textures, coarser geometry, 16 kHz sound, no ragdoll-only characters |
+| PSP-1000 | ~24 MB | `*.low.*`: lower-poly models (like GMod's Model Detail: Low), coarser map geometry, half-size textures, lower animation rates, 16 kHz sound, no ragdoll-only characters |
 
 The game measures free memory at startup and picks the right files. If a full-detail map doesn't fit when you
 load it, it falls back to the map's low-detail version.
@@ -70,8 +70,8 @@ reads data written by 1.17.0 and earlier; see [docs/STORAGE.md](docs/STORAGE.md)
 
 ## Playing
 
-`psp/make_release.ps1` lays the game out ready to copy: `psp/release/PSP/GAME/RetconsMod/` holds `EBOOT.PBP`,
-`CONTROLS.txt` and the `data` folder.
+`psp/make_release.sh` (on Ubuntu; `psp/make_release.ps1` on Windows) lays the game out ready to copy:
+`psp/release/PSP/GAME/RetconsMod/` holds `EBOOT.PBP`, `CONTROLS.txt` and the `data` folder.
 
 - **Real PSP** (needs custom firmware for homebrew): copy `release/PSP` to the root of the memory stick.
 - **PPSSPP on PC:** File > Load, and pick `EBOOT.PBP` in that folder (the `data` folder must sit next to it).
@@ -524,22 +524,24 @@ bash tools/bspconv.sh extras
 
 ### 3. Put it on a PSP or in PPSSPP
 
-Make the folder to copy. In PowerShell, in the `retcons-mod` folder:
+Make the folder to copy. In Ubuntu, in the `retcons-mod` folder:
 
-```powershell
-powershell -File psp/make_release.ps1
+```bash
+bash psp/make_release.sh
 ```
 
-This makes `psp\release\PSP\GAME\RetconsMod\`. Copy `psp\release\PSP` onto the memory stick (or into PPSSPP's
-`memstick` folder), merging it with the `PSP` folder that's already there. Add `-Dev` for a smaller build
-(`psp\release_dev\`, under 500 MB) with only the maps in [psp/dev_maps.txt](psp/dev_maps.txt), which is
+This makes `psp/release/PSP/GAME/RetconsMod/`. Copy `psp/release/PSP` onto the memory stick (or into PPSSPP's
+`memstick` folder), merging it with the `PSP` folder that's already there. Add `--dev` for a smaller build
+(`psp/release_dev/`, under 500 MB) with only the maps in [psp/dev_maps.txt](psp/dev_maps.txt), which is
 quicker to copy and test with.
 
-**Updating a PSP you've already copied the game to:** `powershell -File psp/make_release.ps1 -Update` makes
-`psp\update\` with the game and only the data that changed since you last made a release or update folder (the
-first time, say from when: `-Update -Since 2026-10-16`). Copy `psp\update\PSP` over the memory stick's `PSP` folder
+**Updating a PSP you've already copied the game to:** `bash psp/make_release.sh --update` makes
+`psp/update/` with the game and only the data that changed since you last made a release or update folder (the
+first time, say from when: `--update --since 2026-10-16`). Copy `psp/update/PSP` over the memory stick's `PSP` folder
 in the same way; it replaces just those files. If your install is still in `PSP/GAME/PSPSandbox` (from before
-1.10.0), add `-Folder PSPSandbox` so the update lands on top of it.
+1.10.0), add `--folder PSPSandbox` so the update lands on top of it.
+
+On Windows, `psp/make_release.ps1` does the same with `-Dev`, `-Update`, `-Since`, `-Folder` and `-MaxMB`.
 
 ### Changing just one part
 
@@ -549,6 +551,8 @@ folder:
 | To rebuild | Run | It reads |
 |---|---|---|
 | The game code only | `bash psp/build.sh` | `psp/src/` |
+| The folder to copy to a PSP | `bash psp/make_release.sh [--dev] [--update] [--since DATE]` | `psp/EBOOT.PBP`, `psp/data/` |
+| A GitHub release | `bash psp/publish_release.sh [--repo OWNER/REPO]` | `psp/EBOOT.PBP`, `docs/CHANGELOG.md` |
 | One map | `tools/bspconv.sh convert <path to map.bsp>` | a `.bsp` (full path, or relative to `steamapps/common`) |
 | Maps you've added to the list | `tools/convert_new.sh [jobs] [all]` | `tools/maps.txt` |
 | Maps from your GMod Workshop downloads | `tools/bspconv.sh workshop [--list] [--all]` | Steam's Workshop folder |
@@ -563,8 +567,8 @@ folder:
 | Build a playable data folder under 128 MB | `tools/bspconv.sh fitdata --out "$PWD/psp/data_128mb" [--budget-mb 128] [--with-extras]` | an existing data folder |
 | Show data size and savings | `tools/bspconv.sh storage [--data PATH]` | all data files |
 
-Then run `make_release.ps1` again to update the release folder, or `make_release.ps1 -Update` for just what
-changed.
+Then run `bash psp/make_release.sh` again to update the release folder, or `bash psp/make_release.sh --update`
+for just what changed.
 
 What each one makes:
 
@@ -587,11 +591,14 @@ RPKX, RPKZ and old raw files. See [docs/STORAGE.md](docs/STORAGE.md).
 
 Options > Updates installs a version once it's published as a GitHub release with its `EBOOT.PBP`. After
 bumping `GAME_VERSION` in `psp/src/version.h`, adding the version to `docs/CHANGELOG.md`, building, committing
-and pushing, run this in PowerShell (it needs the [GitHub CLI](https://cli.github.com), signed in):
+and pushing, run this in Ubuntu (it needs the [GitHub CLI](https://cli.github.com), signed in):
 
-```powershell
-powershell -File psp/publish_release.ps1
+```bash
+bash psp/publish_release.sh
 ```
+
+On Windows, use `powershell -File psp/publish_release.ps1`. Both take `--repo OWNER/REPO` (`-Repo` in
+PowerShell) to publish to another repository, such as a fork.
 
 It makes the release `vX.Y.Z` with the changelog's section as its notes. Only `EBOOT.PBP` is published, never
 game data. If a version changes the converter so that older data stops working, bump `GAME_DATA_VERSION` in
@@ -617,7 +624,9 @@ game data. If a version changes the converter so that older data stops working, 
 - **Entities:** sliding and swinging doors, buttons, fans and triggers, linked by the map's I/O outputs
   ("button OnPressed -> door Open"). Static props and the map's physics props come with their models.
 - **Props:** MDL/VVD/VTX models at a LOD that fits a triangle budget (simplified when there's no low LOD), with
-  real masses, surface types and convex collision hulls from `.phy`.
+  real masses, surface types and convex collision hulls from `.phy`. The PSP-1000's low-detail packs start from
+  a coarser LOD (root LOD 2, like GMod's Model Detail: Low) with a lower triangle budget; NPCs and first-person
+  weapons also use lower animation rates.
 - **Weapons:** GMod's `c_` models with `c_arms_citizen` bone-merged onto them, posed in the idle animation and
   baked into one mesh. The physics gun is the gravity gun's model with its colours turned blue.
 - **NPCs:** rigid-skinned models with idle, walk, run, attack and death animations baked into per-bone matrices,
@@ -658,7 +667,7 @@ The latest three. Every version, with dates, what's in each and which ones can p
 
 | Version | Changes |
 |---|---|
-| 1.18.0 | LZMA-packed data (RPKX), in-place upgrades with `packdata`, and `fitdata` to build a playable low-detail folder under 128 MB; low-only sounds and viewmodels fallback fixed |
+| 1.18.0 | LZMA-packed data (RPKX), in-place upgrades with `packdata`, `fitdata` for a playable low-detail folder under 128 MB, Ubuntu release scripts and PSP-1000 Model Detail: Low; low-only sounds and viewmodels fallback fixed |
 | 1.17.0 | Smaller data on the Memory Stick: zlib-packed files (RPKZ), in-place compaction with `packdata`, storage report; reads old data too |
 | 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
 

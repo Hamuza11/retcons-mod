@@ -19,8 +19,9 @@ PPAK_MAGIC = b"PPAK"
 PPAK_VERSION = 1
 
 TIERS = {
-    "high": {"tex": 128, "max_tris": 700},
-    "low": {"tex": 64, "max_tris": 300},
+    "high": {"tex": 128, "max_tris": 700, "root_lod": 0},
+    # PSP-1000: coarser LODs like GMod's Model Detail: Low, and a lower triangle budget
+    "low": {"tex": 64, "max_tris": 180, "root_lod": 2},
 }
 
 
@@ -154,12 +155,13 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
         vm = VM_OPTS.get((mdl_path, label))
         try:
             if vm and vm.get("vmhands"):
-                m = load_arms_only(fs, mdl_path, VM_ARMS, int(tier["max_tris"] * 0.5))
+                m = load_arms_only(fs, mdl_path, VM_ARMS, int(tier["max_tris"] * 0.5),
+                                   root_lod=tier["root_lod"])
             elif vm and vm.get("vm"):
                 m = load_viewmodel(fs, mdl_path, VM_ARMS, int(tier["max_tris"] * 0.7), skin,
-                                   arms_tris=int(tier["max_tris"] * 0.4))
+                                   arms_tris=int(tier["max_tris"] * 0.4), root_lod=tier["root_lod"])
             else:
-                m = load_model(fs, mdl_path, tier["max_tris"], skin)
+                m = load_model(fs, mdl_path, tier["max_tris"], skin, root_lod=tier["root_lod"])
                 if m is not None and posed and mdl_path in posed:
                     pose_in_sequence(fs, mdl_path, m, posed[mdl_path])
             if m is not None and vm and vm.get("hue"):

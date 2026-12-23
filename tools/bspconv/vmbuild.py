@@ -51,8 +51,9 @@ MAX_PALETTE = 96  # vmodel.c's limit
 
 # Baking rates: the long idles (breathing) are slow, the actions need more frames
 TIERS = {
-    "high": {"tex": 128, "max_tris": 700, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
-    "low": {"tex": 64, "max_tris": 300, "idle_fps": 5.0, "idle_max": 20, "fps": 12.0, "max": 30},
+    "high": {"tex": 128, "max_tris": 700, "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
+    # PSP-1000: coarser LODs like GMod's Model Detail: Low, fewer triangles and slower, shorter animations
+    "low": {"tex": 64, "max_tris": 200, "root_lod": 2, "idle_fps": 4.0, "idle_max": 16, "fps": 10.0, "max": 24},
 }
 
 
@@ -124,8 +125,8 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
         skin = (flags >> 24) & 0xFF
         try:
             sk = Skeleton(fs, mdl)
-            weapon = load_model(fs, mdl, int(tier["max_tris"] * 0.7), skin)
-            arms = load_model(fs, VM_ARMS, int(tier["max_tris"] * 0.4), 0)
+            weapon = load_model(fs, mdl, int(tier["max_tris"] * 0.7), skin, root_lod=tier["root_lod"])
+            arms = load_model(fs, VM_ARMS, int(tier["max_tris"] * 0.4), 0, root_lod=tier["root_lod"])
         except (ValueError, struct.error, IndexError, KeyError) as e:
             log(f"  skip {label}: {e}")
             continue
