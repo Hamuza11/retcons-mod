@@ -1,6 +1,6 @@
 # Retcon's Mod
 
-A physics sandbox for the PSP, by Retcon. Current version: **1.16.0** (shown in the main menu's corner,
+A physics sandbox for the PSP, by Retcon. Current version: **1.17.0** (shown in the main menu's corner,
 set in `psp/src/version.h`).
 
 **Retcon's Mod is PSP Sandbox's new name.** From 1.10.0 everything uses it: the repositories are
@@ -47,6 +47,9 @@ contain it are for your own use. Don't share them.
 - **Gamemodes:** Prop Hunt, Zombie Survival and Deathmatch, written in Lua, and room for your own (see
   [Gamemodes](#gamemodes)).
 - **Saves:** your builds saved to the memory stick and loaded back on any map (see [Saves](#saves)).
+- **Smaller data on the Memory Stick (1.17.0):** the converter zlib-compresses game data files, and
+  existing 1.16.0 data can be compacted in place without converting the maps again (see
+  [docs/STORAGE.md](docs/STORAGE.md)).
 - **Drivable vehicles:** HL2's Jeep and Airboat, and seats to sit on your own contraptions (R switches all their
   thrusters and hoverballs). Spawn them from the Vehicles category; Use gets in and out.
 
@@ -60,6 +63,10 @@ contain it are for your own use. Don't share them.
 The game measures free memory at startup and picks the right files. If a full-detail map doesn't fit when you
 load it, it falls back to the map's low-detail version.
 
+From 1.17.0 the converter writes data files as RPKZ containers (zlib-compressed) when that makes them
+smaller. The engine unpacks them while loading with a 4 KB buffer, so RAM use and detail levels are the
+same as before. It also reads data written by 1.16.0 and earlier; see [docs/STORAGE.md](docs/STORAGE.md).
+
 ## Playing
 
 `psp/make_release.ps1` lays the game out ready to copy: `psp/release/PSP/GAME/RetconsMod/` holds `EBOOT.PBP`,
@@ -72,9 +79,13 @@ load it, it falls back to the map's low-detail version.
   PPSSPP, set the PSP model as above, and start it from the Games tab. Apple doesn't allow PPSSPP's fast CPU
   mode on iOS, so lower Draw distance and Physics quality if it's slow.
 
-The full data is about 2.85 GB (Windows shows 2.66 GB), 91% of it maps. To save space, delete maps you don't play
-from `data/maps`: each map is `name.pmap` and `name.low.pmap`, plus `name.ppak` and `name.low.ppak` when it has
-props of its own and `name.pnav` (its NPC node graph) when it has one.
+The full data is about 2.85 GB before compression (Windows shows 2.66 GB), 91% of it maps. From
+1.17.0 the converter packs the data files with zlib, so the same data takes less space on the Memory
+Stick; `bash tools/bspconv.sh storage` shows how much for your data, and `bash tools/bspconv.sh packdata`
+compacts data converted by 1.16.0 or earlier without converting the maps again (see
+[docs/STORAGE.md](docs/STORAGE.md)). To save more space, delete maps you don't play from `data/maps`: each
+map is `name.pmap` and `name.low.pmap`, plus `name.ppak` and `name.low.ppak` when it has props of its own
+and `name.pnav` (its NPC node graph) when it has one. You can also keep only low-detail files.
 
 ## Controls
 
@@ -547,11 +558,18 @@ folder:
 | Animated first-person weapons | `tools/bspconv.sh vmodels` | `tools/props.txt` (its `vm` models) |
 | Sounds | `tools/bspconv.sh sounds` | `tools/sounds.txt` |
 | Fonts, spawn icons, map thumbnails | `tools/bspconv.sh ui` | the lists above |
+| Compress existing data in place | `tools/bspconv.sh packdata [--dry-run]` | an existing data folder (1.16.0 or earlier) |
+| Show data size and savings | `tools/bspconv.sh storage` | all data files |
 
 Then run `make_release.ps1` again to update the release folder, or `make_release.ps1 -Update` for just what
 changed.
 
 What each one makes:
+
+From 1.17.0 these files are written in packed form by default: whole files as RPKZ containers (zlib)
+when that makes them smaller, extra-prop models packed one by one behind `props_x.idx`, icons as
+`PXI2` and thumbnails as `PTH2`. The engine reads both packed and old raw files. See
+[docs/STORAGE.md](docs/STORAGE.md).
 
 - **Maps:** `psp/data/maps/<map>.pmap` and `<map>.low.pmap` (full detail and PSP-1000), the map's own props
   in `<map>.ppak`, and its NPC node graph in `<map>.pnav` (maps without `info_node`s don't get one, and NPCs
@@ -638,9 +656,9 @@ The latest three. Every version, with dates, what's in each and which ones can p
 
 | Version | Changes |
 |---|---|
+| 1.17.0 | Smaller data on the Memory Stick: zlib-packed files (RPKZ), in-place compaction with `packdata`, storage report; reads old data too |
+| 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
 | 1.15.0 | Lamps, lights and the flashlight light dark rooms; faster big maps (High Tower); NPCs hold their guns properly; locked and Half-Life doors work; resupply cabinets face the right way |
-| 1.14.1 | Room for 64 player models (Workshop ones past the 32nd were missing); Workshop characters simplified without tearing apart |
-| 1.14.0 | Options > Spawn with weapons (off: the toolbox, and a Weapons spawnlist for the rest); smaller maps, so gm_bigcity, tc_hydro and pl_goldrush fit a PSP |
 
 ## Roadmap
 
@@ -681,6 +699,7 @@ The latest three. Every version, with dates, what's in each and which ones can p
 - [x] Quick chat: a wheel of messages and GMod's gestures (hold D-pad Down)
 - [x] Lua gamemodes: a much bigger Lua API, and Prop Hunt, Zombie Survival and Deathmatch built on it
 - [x] Workshop maps: the maps in your GMod Workshop downloads converted too, listed under Workshop
+- [x] Smaller data on the Memory Stick: zlib-packed files (RPKZ), in-place compaction and a storage report (1.17.0)
 
 - [ ] **Effects:** sparks on metal, smoke, fire after explosions, muzzle smoke and tracer impacts
 - [ ] **More player customization:** model skins and bodygroups, on top of the player model and the player and

@@ -15,6 +15,7 @@ The game lists them under Workshop: the maps folder gets workshop.txt, a line pe
 import os
 
 from .gma import CACHE, read_gma, workshop_items
+from .pakpack import raw_size
 
 LIST_NAME = "workshop.txt"
 MAX_NAME = 26  # the game keeps map names in 32 bytes, with ".low" after them
@@ -101,7 +102,7 @@ def convert_one(name, bsp, item, gmod, out_dir):
         return f"FAIL {name}: {type(e).__name__}: {e}"
     wrote = next((l for l in lines if "wrote" in l), "").strip()
     msg = f"OK   {name}  {wrote}  |  {nav_for_map(bsp, out_dir)}"
-    low_mb = os.path.getsize(os.path.join(out_dir, f"{name}.low.pmap")) / (1024 * 1024)
+    low_mb = raw_size(os.path.join(out_dir, f"{name}.low.pmap")) / (1024 * 1024)
     if low_mb > TOO_BIG_MB:
         msg += (f"\n     {name} is too big for a PSP: {low_mb:.1f} MB even in low detail, and the game has room for"
                 f" about {TOO_BIG_MB:g} MB of map (it says so when you load it)")
@@ -161,7 +162,7 @@ def run(gmod, out_dir, maps_txt, list_only=False, all_maps=False, jobs=1, log=pr
         elif name in stock:
             why = "maps.txt has a map of that name"
         low = os.path.join(out_dir, name + ".low.pmap")
-        big = done and os.path.getsize(low) / (1024 * 1024) > TOO_BIG_MB
+        big = done and raw_size(low) / (1024 * 1024) > TOO_BIG_MB
         log(f"{name:28s} {size:4d} MB  {'converted' if done else '-':9s}  {title} ({item})"
             f"{'  SKIPPED: ' + why if why else ''}{'  (too big for a PSP)' if big else ''}")
         if not why and (all_maps or not done):

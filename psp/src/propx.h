@@ -12,9 +12,11 @@
 //   {char magic[4] "PXIX"; u32 version; u32 count; u32 num_categories}
 //   num_categories x char[24]
 //   count x PropxEntry
-// The packs are the models' prop packs back to back, each 64-byte aligned.
-// Icons: {char magic[4] "PXIC"; u32 count; u32 0, 0}, then per model a 256-entry CLUT and a
-// swizzled 64x64 T8 image (PROPX_ICON_BYTES each).
+// The packs are the models' prop packs back to back, each 64-byte aligned. Each pack may be an
+// RPKZ container (pakz.h); offsets and sizes in the index point at the stored bytes.
+// Icons: {char magic[4] "PXI2"; u32 count; u32 0, 0}, count x {u32 offset; u32 stored size},
+// then per model a packed (or raw) 256-entry CLUT and swizzled 64x64 T8 image
+// (PROPX_ICON_BYTES unpacked). The older "PXIC" fixed-size raw layout still loads.
 
 #define PROPX_ICON_SIZE 64
 #define PROPX_ICON_BYTES (1024 + PROPX_ICON_SIZE * PROPX_ICON_SIZE)

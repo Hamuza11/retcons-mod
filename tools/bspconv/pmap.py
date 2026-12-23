@@ -4,7 +4,10 @@ The PSP loads the whole file into one buffer and uses the sections in place, so 
 16-byte aligned and all offsets are absolute file offsets. Everything is little-endian, like the PSP.
 """
 
+import os
 import struct
+
+from .pakpack import pack_bytes
 
 PMAP_MAGIC = b"PMAP"
 PMAP_VERSION = 6  # 6: coded visibility (PVSZ, SPVZ) and box-bevel brushes (collision.py)
@@ -41,7 +44,9 @@ class PmapWriter:
                 return
         raise KeyError(sid)
 
-    def write(self, path):
+    def write(self, path, compress=True):
+        """Writes the container, RPKZ-packed unless that would not make it smaller (compress=False: raw).
+        Returns the stored size; self.raw_size and self.stored_size hold both sizes afterwards."""
         header_size = 16 + 16 * len(self.sections)
         ofs = _align(header_size)
         table = []
@@ -56,9 +61,15 @@ class PmapWriter:
             struct.pack_into("<4sIII", out, 16 + i * 16, sid, o, size, count)
         for o, data in blobs:
             out[o : o + len(data)] = data
-        with open(path, "wb") as f:
-            f.write(out)
-        return len(out)
+        raw = bytes(out)
+        stored = pack_bytes(raw) if compress else raw
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(stored)
+        os.replace(tmp, path)
+        self.raw_size = len(raw)
+        self.stored_size = len(stored)
+        return len(stored)
 
     def section_offset(self, sid):
         """Absolute offset a section will land at. Only valid once every section has been added."""

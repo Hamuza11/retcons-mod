@@ -16,6 +16,7 @@ import os
 import struct
 import time
 
+from .pakpack import read_packed
 from .pmap import PmapWriter
 
 PNAV_MAGIC = b"PNAV"
@@ -39,8 +40,7 @@ class MapCollision:
     """Box traces against a .pmap's collision (a port of psp/src/collision.c's world part)."""
 
     def __init__(self, path):
-        with open(path, "rb") as f:
-            d = f.read()
+        d = read_packed(path)
         if d[:4] != b"PMAP":
             raise ValueError(f"{path}: not a pmap")
         nsec = struct.unpack_from("<I", d, 8)[0]

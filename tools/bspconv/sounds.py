@@ -17,6 +17,7 @@ import tempfile
 
 import numpy as np
 
+from .pakpack import size_change
 from .pmap import PmapWriter
 from .vpk import GameFS
 
@@ -191,5 +192,6 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print):
 
     w.add("PCM ", b"".join(pcm), total)
     w.add("RATE", struct.pack("<I", rate), 1)
-    size = w.write(out_path)
-    log(f"  wrote {out_path}: {count} sounds, {total} samples at {rate} Hz (voices lower), {size / 1024:.0f} KB")
+    w.write(out_path)
+    log(f"  wrote {out_path}: {count} sounds, {total} samples at {rate} Hz (voices lower), "
+        f"{size_change(w.raw_size, w.stored_size)}")

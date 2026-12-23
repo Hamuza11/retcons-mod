@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageFont
 
 from . import pspimage
+from .pakpack import pack_bytes, size_change
 from .pmap import PmapWriter
 from .vpk import GameFS
 from .vtf import Vtf
@@ -200,16 +201,18 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
             pt = pspimage.convert(sq, 128, False, max_levels=1)
             thumbs.append((name, pt.clut + pt.levels[0]))
     thumbs_path = os.path.join(os.path.dirname(out_path), "thumbs.pak")
+    packed_thumbs = [(name, pack_bytes(data_)) for name, data_ in thumbs]
     with open(thumbs_path, "wb") as f:
-        f.write(struct.pack("<4sIII", b"PTHB", len(thumbs), 0, 0))
-        ofs = 16 + 36 * len(thumbs)
-        ofs += (-ofs) % 64
-        for name, data_ in thumbs:
-            f.write(struct.pack("<32sI", name.encode("latin-1")[:31], ofs))
-            ofs += len(data_)
-        f.write(b"\0" * ((-f.tell()) % 64))
-        for _name, data_ in thumbs:
-            f.write(data_)
+        # PTH2: header, then per thumbnail {char map[32]; u32 offset; u32 stored size}, then the blobs
+        # (psp/src/ui.c). The older PTHB layout still loads.
+        f.write(struct.pack("<4sIII", b"PTH2", len(packed_thumbs), 0, 0))
+        ofs = 16 + 40 * len(packed_thumbs)
+        table = bytearray()
+        for name, blob in packed_thumbs:
+            table += struct.pack("<32sII", name.encode("latin-1")[:31], ofs, len(blob))
+            ofs += len(blob)
+        f.write(table)
+        f.write(b"".join(blob for _name, blob in packed_thumbs))
     # The menus' logo: the game's own (brand.py), not another game's
     from .brand import draw_logo
 
@@ -240,5 +243,5 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
                                for fw, fh, line, asc, ao, go in font_recs))
     w.replace("IMGS", b"".join(struct.pack("<48s4H2I", n.encode()[:47], tw, th, iw, ih, base + co, base + do)
                                for n, tw, th, iw, ih, co, do in images))
-    size = w.write(out_path)
-    log(f"  wrote {out_path}: {size / 1024:.0f} KB")
+    w.write(out_path)
+    log(f"  wrote {out_path}: {size_change(w.raw_size, w.stored_size)}")

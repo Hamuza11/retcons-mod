@@ -20,6 +20,7 @@ static const char *const k_icons = "data/props_x.icons";
 static PropxEntry *g_entries;
 static char (*g_cats)[24];
 static int g_count, g_num_cats, g_num_icons, g_tier;
+static uint32_t *g_icon_ofs, *g_icon_sz; // PXI2: per icon, its offset and stored size (NULL = old PXIC)
 static int16_t *g_slot_of; // per model: its slot in g_loaded, -1 if not loaded, -2 if it failed
 static struct {
     int model; // -1 = free
@@ -57,8 +58,31 @@ int propx_init(void) {
     if (!pak_file_exists(k_pack[g_tier])) g_tier ^= 1;
 
     uint32_t ih[4];
-    if (pak_read_range(k_icons, 0, ih, sizeof(ih)) == 0 && memcmp(ih, "PXIC", 4) == 0) {
-        g_num_icons = (int)ih[1] < count ? (int)ih[1] : count;
+    g_icon_ofs = NULL;
+    g_icon_sz = NULL;
+    if (pak_read_range(k_icons, 0, ih, sizeof(ih)) == 0) {
+        int n = (int)ih[1];
+        if (memcmp(ih, "PXIC", 4) == 0 && n > 0 && n <= (1 << 20)) {
+            g_num_icons = n < count ? n : count;
+        } else if (memcmp(ih, "PXI2", 4) == 0 && n > 0 && n <= (1 << 20)) {
+            // New layout: an offset/size table, then one packed (or raw) icon per model
+            uint32_t *tbl = malloc(sizeof(uint32_t) * 2 * (size_t)n);
+            if (tbl && pak_read_range(k_icons, sizeof(ih), tbl, (unsigned int)(8 * n)) == 0) {
+                int ok = 1;
+                for (int i = 0; i < (n < count ? n : count); i++) {
+                    if (tbl[n + i] == 0 || tbl[n + i] > PROPX_ICON_BYTES) ok = 0;
+                }
+                if (ok) {
+                    g_icon_ofs = tbl;
+                    g_icon_sz = tbl + n;
+                    g_num_icons = n < count ? n : count;
+                } else {
+                    free(tbl);
+                }
+            } else {
+                free(tbl);
+            }
+        }
     }
     for (int s = 0; s < ICON_SLOTS; s++) g_icon_slot[s].model = -1;
     return 0;
@@ -113,12 +137,9 @@ const PropLib *propx_lib(int i) {
     g_slot_of[i] = -2; // until it's in: a failure isn't retried every frame
     if (slot < 0) return NULL;
     const PropxEntry *e = &g_entries[i];
-    void *buf = memalign(64, e->size[g_tier]);
+    unsigned int raw_size = 0;
+    void *buf = pak_read_range_unpacked(k_pack[g_tier], e->offset[g_tier], e->size[g_tier], &raw_size);
     if (!buf) return NULL;
-    if (pak_read_range(k_pack[g_tier], e->offset[g_tier], buf, e->size[g_tier]) < 0) {
-        free(buf);
-        return NULL;
-    }
     char err[96];
     if (proplib_load_buffer(&g_loaded[slot].lib, buf, k_pack[g_tier], err, sizeof(err)) < 0) return NULL;
     sceKernelDcacheWritebackAll();
@@ -177,7 +198,9 @@ int propx_draw_icon(int i, float x, float y, float w, float h) {
         g_icon_loads++;
         slot = best;
         g_icon_slot[slot].model = -1;
-        if (pak_read_range(k_icons, 16 + (unsigned int)i * PROPX_ICON_BYTES, g_icon_data[slot], PROPX_ICON_BYTES) < 0) return 0;
+        unsigned int off = g_icon_ofs ? g_icon_ofs[i] : 16u + (unsigned int)i * PROPX_ICON_BYTES;
+        unsigned int sz = g_icon_ofs ? g_icon_sz[i] : PROPX_ICON_BYTES;
+        if (pak_read_range_to(k_icons, off, sz, g_icon_data[slot], PROPX_ICON_BYTES) < 0) return 0;
         sceKernelDcacheWritebackAll();
         g_icon_slot[slot].model = i;
     }

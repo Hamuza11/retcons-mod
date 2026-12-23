@@ -8,6 +8,7 @@ another protocol don't show up in Join Game or Online Servers.
 
 | Version | Date | Plays with | In short |
 |---|---|---|---|
+| [1.17.0](#1170) | 2026-12-23 | 1.12.0 – 1.17.0 | Smaller data on the Memory Stick: zlib-packed files, in-place compaction, storage report |
 | [1.16.0](#1160) | 2026-12-08 | 1.12.0 – 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
 | [1.15.0](#1150) | 2026-10-27 | 1.12.0 – 1.15.0 | Lamps, lights and the flashlight light dark rooms; faster big maps; doors, NPC guns and map props fixed |
 | [1.14.1](#1141) | 2026-10-17 | 1.12.0 – 1.15.0 | Room for 64 player models; better simplified Workshop characters |
@@ -40,6 +41,33 @@ another protocol don't show up in Join Game or Online Servers.
 | [1.1.0](#110) | before 2026-10-11 | not recorded | Camera tool |
 | [1.0.1](#101) | before 2026-10-11 | not recorded | Ragdoll crash fixes |
 | [1.0.0](#100) | before 2026-10-11 | not recorded | Version label, new options, more ragdolls |
+
+## 1.17.0
+
+- **Smaller data on the Memory Stick:** the converter now zlib-compresses the data it writes. Whole files
+  (maps `.pmap`, prop packs `.ppak`, NPC packs `.pnpc`, sounds `.psnd`, first-person weapons `.pvmd`, NPC
+  node graphs `.pnav` and `ui.pak`) become RPKZ containers when packing makes them smaller: a 16-byte
+  header with the unpacked size and CRC-32, then a zlib stream. Files that would not shrink stay raw. In
+  `props_x.ppak` and `props_x.low.ppak` each extra-prop model blob is packed separately, so the game still
+  reads one model when it spawns; `props_x.idx` stays raw and records the stored offsets and sizes. Spawn
+  icons (`props_x.icons`, now `PXI2`) and map thumbnails (`thumbs.pak`, now `PTH2`) use offset tables with
+  packed images. The engine reads the new formats and the old ones; it unpacks whole files in one pass with
+  a 4 KB input buffer, so a packed map takes the same RAM as before, and it checks the CRC-32.
+- **Compact old data without reconverting:** `tools/bspconv.sh packdata` (or
+  `python3 -m bspconv packdata --data <data folder>`; `--dry-run` previews) packs data converted by 1.16.0
+  or earlier in place. It is safe to run more than once: a second run changes nothing and reports
+  `0 file(s)/blob(s) compressed`. `tools/bspconv.sh storage` shows, per group, the size on the card, the
+  uncompressed size and the percentage saved. Both commands refuse the game folder and point to its
+  `data` folder. See [docs/STORAGE.md](STORAGE.md).
+- **Compatibility:** the 1.17.0 engine reads old raw data and packed data. Older engines cannot read packed
+  data, so keep a copy of old data if you may go back to a pre-1.17.0 engine. Converter output is packed
+  by default (rebuilding props, NPCs, sounds, UI, maps or extras needs no extra step). Game data version is
+  now 2; 1.17.0 releases tell PSPs with older data to update their data on the PC.
+- **Self-test:** `python3 tools/tests/test_storage.py` checks RPKZ packing, compaction of an old-format
+  fixture, a second run, the storage report and (when a PC C compiler with zlib is present) the engine's
+  `pakz.c` decoder. `tools/tests/make_smoke_data.py` writes synthetic data (no Valve content) for PPSSPP
+  checks; `--raw` writes the old formats and `--tier low` writes low-detail files only.
+- Network protocol remains 15; 1.17.0 plays with 1.12.0–1.16.0.
 
 ## 1.16.0
 

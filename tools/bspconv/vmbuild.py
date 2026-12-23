@@ -26,6 +26,7 @@ from . import pspimage
 from .animation import AnimDesc, Skeleton, StudioFile, mat_mul, quat_matrix
 from .materials import MaterialLoader
 from .models import load_model
+from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
 from .props import VM_ARMS, VM_OPTS, read_prop_list
 from .vpk import GameFS
@@ -244,8 +245,8 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
     w.replace("TEXS", b"".join(struct.pack("<HHBBHI5I", tw, th, lv, fl, 0, base + co,
                                            *([base + o for o in lo_] + [0] * (5 - len(lo_))))
                                for tw, th, lv, fl, co, lo_ in tex_records))
-    size = w.write(out_path)
-    log(f"  wrote {out_path}: {counts['vm']} weapons, {size / 1024:.0f} KB")
+    w.write(out_path)
+    log(f"  wrote {out_path}: {counts['vm']} weapons, {size_change(w.raw_size, w.stored_size)}")
 
 
 def build_from_list(list_path, gmod_root, out_dir, tier_names, log=print):

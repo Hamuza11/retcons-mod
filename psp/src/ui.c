@@ -99,18 +99,22 @@ int ui_ready(void) {
 }
 
 // --- Map thumbnails ---------------------------------------------------------------------------------
-// data/thumbs.pak: {"PTHB", u32 count, 0, 0}, count x {char map[32]; u32 offset}, then per map a
-// 256-entry CLUT and a swizzled 128x128 T8 image. Hundreds of maps' worth would be megabytes, so
-// only the index stays loaded and the pictures are read while they're on screen.
+// data/thumbs.pak: {"PTH2", u32 count, 0, 0}, count x {char map[32]; u32 offset; u32 stored size},
+// then per map an RPKZ-packed (or raw) 256-entry CLUT and swizzled 128x128 T8 image. The older
+// "PTHB" layout ({char map[32]; u32 offset} with fixed-size raw images) still loads. Hundreds of
+// maps' worth would be megabytes, so only the index stays loaded and the pictures are read while
+// they're on screen.
 
 #define THUMB_SIZE 128
 #define THUMB_BYTES (1024 + THUMB_SIZE * THUMB_SIZE)
 #define THUMB_SLOTS 7 // the map browser shows 6, plus the loading screen
 #define THUMB_LOADS_PER_FRAME 2
+#define THUMB_MAX 4096
 
 typedef struct {
     char map[32];
     uint32_t offset;
+    uint32_t size; // stored bytes (packed or raw)
 } ThumbRec;
 
 static ThumbRec *g_thumbs;
@@ -125,10 +129,33 @@ static unsigned int g_ui_frame = 1, g_thumb_loads;
 static void thumbs_load(void) {
     uint32_t h[4];
     for (int s = 0; s < THUMB_SLOTS; s++) g_thumb_slot[s].thumb = -1;
-    if (pak_read_range("data/thumbs.pak", 0, h, sizeof(h)) < 0 || memcmp(h, "PTHB", 4) != 0) return;
-    g_thumbs = malloc(sizeof(ThumbRec) * h[1]);
-    if (g_thumbs && pak_read_range("data/thumbs.pak", sizeof(h), g_thumbs, (unsigned int)(sizeof(ThumbRec) * h[1])) == 0) {
-        g_num_thumbs = (int)h[1];
+    if (pak_read_range("data/thumbs.pak", 0, h, sizeof(h)) < 0) return;
+    if (h[1] == 0 || h[1] > THUMB_MAX) return;
+    if (memcmp(h, "PTHB", 4) == 0) {
+        // Old layout: fixed 36-byte records and raw thumbnails
+        unsigned int n = h[1];
+        unsigned char *raw = malloc((size_t)n * 36);
+        g_thumbs = malloc(sizeof(ThumbRec) * (size_t)n);
+        if (raw && g_thumbs && pak_read_range("data/thumbs.pak", sizeof(h), raw, n * 36) == 0) {
+            for (unsigned int i = 0; i < n; i++) {
+                memcpy(g_thumbs[i].map, raw + i * 36, 32);
+                memcpy(&g_thumbs[i].offset, raw + i * 36 + 32, 4);
+                g_thumbs[i].size = THUMB_BYTES;
+            }
+            g_num_thumbs = (int)n;
+        }
+        free(raw);
+    } else if (memcmp(h, "PTH2", 4) == 0) {
+        // New layout: {map[32], offset, stored size} records, then packed/raw thumbnails
+        unsigned int n = h[1];
+        g_thumbs = malloc(sizeof(ThumbRec) * (size_t)n);
+        if (g_thumbs && pak_read_range("data/thumbs.pak", sizeof(h), g_thumbs, (unsigned int)(sizeof(ThumbRec) * n)) == 0) {
+            int ok = 1;
+            for (unsigned int i = 0; i < n; i++) {
+                if (g_thumbs[i].size == 0 || g_thumbs[i].size > THUMB_BYTES) ok = 0;
+            }
+            g_num_thumbs = ok ? (int)n : 0;
+        }
     }
 }
 
@@ -157,7 +184,7 @@ int ui_map_thumb(const char *map, float x, float y, float w, float h) {
         if (slot < 0) return 0;
         g_thumb_loads++;
         g_thumb_slot[slot].thumb = -1;
-        if (pak_read_range("data/thumbs.pak", g_thumbs[t].offset, g_thumb_data[slot], THUMB_BYTES) < 0) return 0;
+        if (pak_read_range_to("data/thumbs.pak", g_thumbs[t].offset, g_thumbs[t].size, g_thumb_data[slot], THUMB_BYTES) < 0) return 0;
         sceKernelDcacheWritebackAll();
         g_thumb_slot[slot].thumb = t;
     }

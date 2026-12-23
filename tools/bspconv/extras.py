@@ -9,8 +9,11 @@ here from the model) go in data/props_x.icons.
 Index (props_x.idx): {"PXIX", u32 1, u32 count, u32 num_categories}, num_categories x char[24],
 then per model {char name[24]; i16 mins[3], maxs[3]; f32 mass; u16 category; u8 shape, surface;
 u32 offset[2], size[2]} with [0] the low pack and [1] the full one.
-Icons (props_x.icons): {"PXIC", u32 count, 0, 0}, then per model a 1024-byte CLUT and a swizzled
-64x64 T8 image.
+Packs are RPKZ-packed per model when that makes them smaller (psp/src/pakz.c), so the game can
+stream a model in without keeping the compressed copy.
+Icons (props_x.icons): {"PXI2", u32 count, 0, 0}, then count x {u32 offset, u32 stored size} and per
+model a packed (or raw) 1024-byte CLUT + swizzled 64x64 T8 image. The older fixed-size "PXIC"
+layout still loads.
 """
 
 import math
@@ -24,6 +27,7 @@ import numpy as np
 from PIL import Image
 
 from . import pspimage
+from .pakpack import fmt_bytes, pack_bytes
 from .props import build_pack, read_prop_list
 
 from .steam import game_dir
@@ -321,7 +325,9 @@ def build_extras(gmod_root, core_list, out_dir, log=print, workers=None):
     entries = []
     paths = {"low": os.path.join(out_dir, "props_x.low.ppak"), "high": os.path.join(out_dir, "props_x.ppak")}
     files = {t: open(p, "wb") for t, p in paths.items()}
-    icons = bytearray()
+    icon_blobs = []
+    raw_bytes = {"low": 0, "high": 0}
+    stored_bytes = {"low": 0, "high": 0}
     blank = pspimage.convert(Image.new("RGBA", (64, 64), (255, 255, 255, 255)), 64, False, max_levels=1)
     for (gi, mdl, cat), (name, mins, maxs, mass, shape, surface, blobs, icon) in kept:
         label = f"{GAMES[gi][0]} {cat if counts[(gi, cat)] >= MIN_CATEGORY else 'Misc'}"[:23]
@@ -329,6 +335,9 @@ def build_extras(gmod_root, core_list, out_dir, log=print, workers=None):
             cat_names.append(label)
         ofs = []
         for t, blob in zip(("low", "high"), blobs):
+            raw_bytes[t] += len(blob)
+            blob = pack_bytes(blob)
+            stored_bytes[t] += len(blob)
             f = files[t]
             f.write(b"\0" * ((-f.tell()) % 64))
             ofs.append((f.tell(), len(blob)))
@@ -336,7 +345,7 @@ def build_extras(gmod_root, core_list, out_dir, log=print, workers=None):
         entries.append(struct.pack("<24s3h3hfHBB2I2I", name[:23], *[int(math.floor(v)) for v in mins],
                                    *[int(math.ceil(v)) for v in maxs], mass, cat_names.index(label), shape, surface,
                                    ofs[0][0], ofs[1][0], ofs[0][1], ofs[1][1]))
-        icons += icon or (blank.clut + blank.levels[0])
+        icon_blobs.append(icon or (blank.clut + blank.levels[0]))
     for f in files.values():
         f.close()
     with open(os.path.join(out_dir, "props_x.idx"), "wb") as f:
@@ -344,9 +353,20 @@ def build_extras(gmod_root, core_list, out_dir, log=print, workers=None):
         for c in cat_names:
             f.write(struct.pack("<24s", c.encode("latin-1")[:23]))
         f.write(b"".join(entries))
+    # PXI2: a table of {offset, stored size}, then one packed blob per icon (psp/src/propx.c)
+    icon_raw = sum(len(b) for b in icon_blobs)
+    packed_icons = [pack_bytes(b) for b in icon_blobs]
+    icon_stored = sum(len(b) for b in packed_icons)
     with open(os.path.join(out_dir, "props_x.icons"), "wb") as f:
-        f.write(struct.pack("<4sIII", b"PXIC", len(entries), 0, 0))
-        f.write(icons)
-    sizes = {t: os.path.getsize(p) / 1048576 for t, p in paths.items()}
+        f.write(struct.pack("<4sIII", b"PXI2", len(packed_icons), 0, 0))
+        ofs = 16 + 8 * len(packed_icons)
+        table = bytearray()
+        for blob in packed_icons:
+            table += struct.pack("<II", ofs, len(blob))
+            ofs += len(blob)
+        f.write(table)
+        f.write(b"".join(packed_icons))
     log(f"  wrote {len(entries)} extra props in {len(cat_names)} categories: "
-        f"{sizes['high']:.0f} MB full, {sizes['low']:.0f} MB low, icons {len(icons) / 1048576:.0f} MB")
+        f"{fmt_bytes(stored_bytes['high'])} full (from {fmt_bytes(raw_bytes['high'])}), "
+        f"{fmt_bytes(stored_bytes['low'])} low (from {fmt_bytes(raw_bytes['low'])}), "
+        f"icons {fmt_bytes(icon_stored)} (from {fmt_bytes(icon_raw)})")

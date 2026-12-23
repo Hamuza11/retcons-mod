@@ -16,6 +16,7 @@ from .collision import build_collision, leaves_touching_box
 from .collision import model_brushes as entities_model_brushes
 from .geometry import build_displacement, build_face, decode_lighting, make_ccw
 from .materials import MaterialLoader
+from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_NOCULL, BATCH_TRANSLUCENT, PmapWriter
 from .vpk import GameFS
 
@@ -717,7 +718,7 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
         tex_data += struct.pack("<HHBBHI5I", width, height, levels, flags, 0, base + clut_ofs, *lv)
     w.replace("TEXS", tex_data)
 
-    size = w.write(out_path)
-    log(f"  wrote {out_path}: {size / 1024 / 1024:.2f} MB  (verts {nverts}, tris {nidx // 3})"
+    w.write(out_path)
+    log(f"  wrote {out_path}: {size_change(w.raw_size, w.stored_size)}  (verts {nverts}, tris {nidx // 3})"
         f"  [{time.time() - t0:.1f}s]")
-    return size
+    return w.raw_size

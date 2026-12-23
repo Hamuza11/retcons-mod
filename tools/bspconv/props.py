@@ -11,6 +11,7 @@ from .materials import MaterialLoader
 from .models import load_model, pose_in_sequence
 from .viewmodels import load_arms_only, load_viewmodel
 from .phy import align_to_mesh, hull_planes, read_convex_pieces, simplify
+from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
 from .vpk import GameFS
 
@@ -231,6 +232,6 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
         lv = [base + o for o in level_ofs] + [0] * (5 - len(level_ofs))
         tex_data += struct.pack("<HHBBHI5I", width, height, levels, flags, 0, base + clut_ofs, *lv)
     w.replace("TEXS", tex_data)
-    size = w.write(out_path)
-    log(f"  wrote {out_path}: {nmodels} props, {len(tex_records)} textures, {size / 1024:.0f} KB")
+    w.write(out_path)
+    log(f"  wrote {out_path}: {nmodels} props, {len(tex_records)} textures, {size_change(w.raw_size, w.stored_size)}")
     return index

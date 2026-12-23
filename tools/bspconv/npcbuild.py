@@ -34,6 +34,7 @@ from . import faces, gestures, pspimage
 from .animation import Skeleton
 from .materials import MaterialLoader
 from .models import load_model
+from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
 from .vpk import GameFS
 
@@ -497,5 +498,5 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
     w.replace("TEXS", b"".join(struct.pack("<HHBBHI5I", tw, th, lv, fl, 0, base + co,
                                            *([base + o for o in lo] + [0] * (5 - len(lo))))
                                for tw, th, lv, fl, co, lo in tex_records))
-    size = w.write(out_path)
-    log(f"  wrote {out_path}: {counts['npc']} NPCs, {size / 1024:.0f} KB")
+    w.write(out_path)
+    log(f"  wrote {out_path}: {counts['npc']} NPCs, {size_change(w.raw_size, w.stored_size)}")

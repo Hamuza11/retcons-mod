@@ -180,6 +180,18 @@ def cmd_extras(args):
     build_extras(args.gmod, args.props, args.out, workers=args.workers)
 
 
+def cmd_packdata(args):
+    from .packdata import compact_data
+
+    compact_data(args.data, dry_run=args.dry_run)
+
+
+def cmd_storage(args):
+    from .packdata import storage_report
+
+    storage_report(args.data)
+
+
 def cmd_ui(args):
     import os
 
@@ -277,6 +289,15 @@ def main(argv=None):
     pu.add_argument("-o", "--out", default="../psp/data")
     pu.add_argument("--gmod", default=DEFAULT_GMOD)
     pu.set_defaults(func=cmd_ui)
+
+    pk = sub.add_parser("packdata", help="compress already-converted data in place (saves Memory Stick space)")
+    pk.add_argument("--data", default="../psp/data")
+    pk.add_argument("--dry-run", action="store_true", help="show what would be saved without writing")
+    pk.set_defaults(func=cmd_packdata)
+
+    pst = sub.add_parser("storage", help="show the data's size on the Memory Stick and what compression saved")
+    pst.add_argument("--data", default="../psp/data")
+    pst.set_defaults(func=cmd_storage)
 
     args = p.parse_args(argv)
     import os
