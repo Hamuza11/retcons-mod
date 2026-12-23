@@ -212,9 +212,9 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
         f.write(struct.pack("<4sIII", b"PTH2", len(packed_thumbs), 0, 0))
         ofs = 16 + 40 * len(packed_thumbs)
         table = bytearray()
-        for name, blob in packed_thumbs:
-            table += struct.pack("<32sII", name.encode("latin-1")[:31], ofs, len(blob))
-            ofs += len(blob)
+        for name, packed in packed_thumbs:
+            table += struct.pack("<32sII", name.encode("latin-1")[:31], ofs, len(packed))
+            ofs += len(packed)
         f.write(table)
         f.write(b"".join(blob for _name, blob in packed_thumbs))
     # The menus' logo: the game's own (brand.py), not another game's
