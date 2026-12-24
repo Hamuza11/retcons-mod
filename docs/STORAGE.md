@@ -176,9 +176,10 @@ the budget allows.
 
 ## Using the low files
 
-The `.low` files now use the same full-detail settings as the full files: same models, textures, map
-geometry, animation rates, ragdoll characters and 44.1 kHz sound. They are still written separately
-so low-only folders and older data work.
+The `.low` files use the low-detail settings for the PSP-1000 (32 MB): smaller map textures, coarser
+map tessellation and lighting, lower model LODs and triangle budgets, fewer animation frames and no
+ragdoll-only characters. Sounds stay 44.1 kHz in `PSN2` and load from the card on demand, so they use
+little RAM. Reconvert the data to rebuild the `.low` files if they were made with full-detail settings.
 
 Full files are optional: when the full file of a pair is missing, the engine falls back to the `.low`
 file. To use only the `.low` copies (less space on the card and quicker copies), delete the full file

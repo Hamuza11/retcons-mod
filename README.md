@@ -64,12 +64,12 @@ contain it are for your own use. Don't share them.
 | System | RAM for games | Files used |
 |---|---|---|
 | PSP-2000 / 3000 / Go / Street (primary) | ~52 MB | full detail: `name.pmap`, `props.ppak`, `npcs.pnpc`, `sounds.psnd` |
-| PSP-1000 | ~24 MB | `*.low.*`: fallback copies at full detail (same models, textures, maps, animation rates and 44.1 kHz sound) |
+| PSP-1000 | ~24 MB | low detail: `name.low.pmap`, `props.low.ppak`, `npcs.low.pnpc`, `sounds.low.psnd` |
 
 The game measures free memory at startup and picks the right files. If a full-detail map doesn't fit when you
-load it, it falls back to the map's `.low` version. The `.low` files now use the same full-detail settings as
-the full files and are kept for low-only folders and older data. New `.low` files need the same RAM as full
-files; older smaller low-detail data still loads as before.
+load it, it falls back to the map's `.low` version. The `.low` files use lower-detail maps, models, textures
+and animation rates so they fit a PSP-1000; sounds stay 44.1 kHz and load on demand. Reconvert the data to
+rebuild the `.low` files if they were made with full-detail settings.
 
 From 1.18.0 the converter writes data files as RPKX containers (LZMA-compressed) when that makes them
 smaller, keeping RPKZ (zlib) for small blobs where it wins. The engine unpacks them while loading with a
@@ -591,14 +591,14 @@ when that makes them smaller, keeping RPKZ (zlib) for small blobs where it wins;
 packed one by one behind `props_x.idx`, icons are `PXI2` and thumbnails are `PTH2`. The engine reads
 RPKX, RPKZ and old raw files. See [docs/STORAGE.md](docs/STORAGE.md).
 
-- **Maps:** `psp/data/maps/<map>.pmap` and `<map>.low.pmap` (both full detail), the map's own props
+- **Maps:** `psp/data/maps/<map>.pmap` (full detail) and `<map>.low.pmap` (low detail), the map's own props
   in `<map>.ppak` and `<map>.low.ppak`, and its NPC node graph in `<map>.pnav` (maps without `info_node`s don't
   get one, and NPCs there head straight for where they're going).
-- **NPCs:** `npcs.pnpc` and `npcs.low.pnpc` (both full detail), with the Face Poser's expressions baked
+- **NPCs:** `npcs.pnpc` (full detail) and `npcs.low.pnpc` (low detail), with the Face Poser's expressions baked
   from each face's flexes and hands with fingers for the Finger Poser. It also writes `npcs.ps2.pnpc` for the
   old PS2 port, which is no longer supported; the PSP doesn't use it.
-- **Weapons:** GMod's `c_` weapon models, with the player's arms bone-merged on, go into `vmodels.pvmd` and
-  `vmodels.low.pvmd` (both full detail) with their draw, idle, fire and reload animations, so the weapon in
+- **Weapons:** GMod's `c_` weapon models, with the player's arms bone-merged on, go into `vmodels.pvmd` (full
+  detail) and `vmodels.low.pvmd` (low detail) with their draw, idle, fire and reload animations, so the weapon in
   your hands moves. Without them the game shows the still models from the prop pack instead.
 
 ### Publishing a version
@@ -638,8 +638,8 @@ game data. If a version changes the converter so that older data stops working, 
 - **Entities:** sliding and swinging doors, buttons, fans and triggers, linked by the map's I/O outputs
   ("button OnPressed -> door Open"). Static props and the map's physics props come with their models.
 - **Props:** MDL/VVD/VTX models at a LOD that fits a triangle budget (simplified when there's no low LOD), with
-  real masses, surface types and convex collision hulls from `.phy`. The `.low` packs use the same full-detail
-  budgets and LOD 0 as the full packs, and `extras` reuses each built model for both packs.
+  real masses, surface types and convex collision hulls from `.phy`. The `.low` packs use LOD 2, lower triangle
+  budgets and smaller textures for the PSP-1000; `extras` builds separate low and full models.
 - **Weapons:** GMod's `c_` models with `c_arms_citizen` bone-merged onto them, posed in the idle animation and
   baked into one mesh. The physics gun is the gravity gun's model with its colours turned blue.
 - **NPCs:** rigid-skinned models with idle, walk, run, attack and death animations baked into per-bone matrices,
@@ -680,7 +680,7 @@ The latest three. Every version, with dates, what's in each and which ones can p
 
 | Version | Changes |
 |---|---|
-| 1.18.0 | LZMA-packed data (RPKX), in-place upgrades with `packdata`, `fitdata` for a playable folder under 128 MB, Ubuntu release scripts, full-detail `.low` assets, faster loading and ragdolls |
+| 1.18.0 | LZMA-packed data (RPKX), in-place upgrades with `packdata`, `fitdata` for a playable folder under 128 MB, Ubuntu release scripts, low-detail `.low` files for the PSP-1000, faster loading and ragdolls |
 | 1.17.0 | Smaller data on the Memory Stick: zlib-packed files (RPKZ), in-place compaction with `packdata`, storage report; reads old data too |
 | 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
 

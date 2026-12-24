@@ -19,7 +19,7 @@ from .pakpack import raw_size
 
 LIST_NAME = "workshop.txt"
 MAX_NAME = 26  # the game keeps map names in 32 bytes, with ".low" after them
-# The `.low` map a PSP has room for once the game's packs are loaded (gm_valley's 13.9 MB loads,
+# The low-detail map a PSP has room for once the game's packs are loaded (gm_valley's 13.9 MB loads,
 # gm_bigcity's 15.1 MB doesn't)
 TOO_BIG_MB = 14.5
 MOUNTED = ["Counter-Strike Source/cstrike", "Half-Life 2/episodic", "Half-Life 2/ep2", "Team Fortress 2/tf",
@@ -90,21 +90,21 @@ def mounted_dirs():
 
 def convert_one(name, bsp, item, gmod, out_dir):
     """Both detail levels and the NPC graph for one Workshop map; a line for the log."""
-    from .convert import convert_map, copy_low_outputs
+    from .convert import convert_map
     from .nav import nav_for_map
 
     lines = []
     try:
-        convert_map(bsp, gmod, os.path.join(out_dir, f"{name}.pmap"), "high", log=lines.append,
-                    content_dirs=content_dirs(item), fallback_dirs=mounted_dirs())
-        copy_low_outputs(out_dir, name)
+        for tier, suffix in (("high", ""), ("low", ".low")):
+            convert_map(bsp, gmod, os.path.join(out_dir, f"{name}{suffix}.pmap"), tier, log=lines.append,
+                        content_dirs=content_dirs(item), fallback_dirs=mounted_dirs())
     except Exception as e:  # one map failing doesn't stop the rest
         return f"FAIL {name}: {type(e).__name__}: {e}"
     wrote = next((l for l in lines if "wrote" in l), "").strip()
     msg = f"OK   {name}  {wrote}  |  {nav_for_map(bsp, out_dir)}"
     low_mb = raw_size(os.path.join(out_dir, f"{name}.low.pmap")) / (1024 * 1024)
     if low_mb > TOO_BIG_MB:
-        msg += (f"\n     {name} is too big for a PSP: {low_mb:.1f} MB even in its `.low` file, and the game has room for"
+        msg += (f"\n     {name} is too big for a PSP: {low_mb:.1f} MB even in low detail, and the game has room for"
                 f" about {TOO_BIG_MB:g} MB of map (it says so when you load it)")
     return msg
 

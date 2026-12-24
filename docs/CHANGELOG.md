@@ -79,14 +79,14 @@ another protocol don't show up in Join Game or Online Servers.
 - **Ubuntu release scripts:** `psp/make_release.sh` and `psp/publish_release.sh` make the release and update
   folders and publish the GitHub release without PowerShell. They take `--dev`, `--update`, `--since DATE`,
   `--folder NAME`, `--max-mb N` and `--repo OWNER/REPO`; the PowerShell scripts still work on Windows.
-- **Full-quality assets everywhere:** the `.low` converter tiers now use the same full-detail settings as
-  the full ones: maps at 128 px textures with full tessellation, lighting error and sky detail; core and map
-  props at 800 and 500 triangles, LOD 0 and 128/64 px textures; NPCs at 1000 triangles, LOD 0, 15 fps and all
-  characters including ragdoll-only ones; first-person weapons at 800 triangles, LOD 0 and 20 fps; and 44.1 kHz
-  sound. Building both tiers converts once and copies the result to the `.low` names for maps (including their
-  prop packs), props, NPCs, sounds and viewmodels; `extras` builds each model once and writes it to both packs.
-  Low-only folders and old small low-detail data still load; new `.low` files need the same RAM as full files.
-  Rebuild the data to get it (see the RAM bullet below for the new sound pack format).
+- **Low-detail files for the PSP-1000:** the `.low` outputs keep low-detail settings so 32 MB systems have
+  room for their maps. Maps use 64 px textures, coarser tessellation and lighting and a 64 px skybox; core and
+  map props use LOD 2 with 300 and 180 triangles and 64/32 px textures; NPCs use LOD 2, 450 triangles, 64 px
+  textures, 12 fps and no ragdoll-only characters; first-person weapons use LOD 2, 300 triangles, 64 px
+  textures, 10 fps and shorter animations; extra props build separate low and full models. Sounds stay
+  44.1 kHz in `PSN2` and stream from the card. Full files keep full detail. Building both tiers writes each
+  file with its own detail settings again. This fixes `no room for ... .low.pmap` errors on 32 MB systems:
+  reconvert the data to rebuild the `.low` files.
 - **Faster asset loading and ragdolls:** extra-prop blocks and icons/thumbnails now stream straight from the
   Memory Stick into their destination buffers, with no compressed copy in RAM. Packed files use 16 KB input
   chunks, check the LZMA CRC-32 while decoding (no second pass over the output) and skip a duplicate cache

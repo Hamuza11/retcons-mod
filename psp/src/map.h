@@ -71,7 +71,7 @@ typedef struct {
     int tex_binds;
 } MapDrawStats;
 
-// Loads data/maps/<name>.pmap, or <name>.low.pmap on 32MB systems (falling back to whichever exists).
+// Loads data/maps/<name>.pmap, falling back to <name>.low.pmap when it is missing or does not fit.
 // Returns 0 on success, or a negative code and an error message in err.
 int map_load(Map *m, const char *name, char *err, int err_len);
 void map_free(Map *m);

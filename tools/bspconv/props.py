@@ -20,8 +20,8 @@ PPAK_VERSION = 1
 
 TIERS = {
     "high": {"tex": 128, "max_tris": 800, "root_lod": 0},
-    # The low files keep the same full-detail models, textures and budgets.
-    "low": {"tex": 128, "max_tris": 800, "root_lod": 0},
+    # PSP-1000: coarser LODs like GMod's Model Detail: Low, and a lower triangle budget
+    "low": {"tex": 64, "max_tris": 300, "root_lod": 2},
 }
 
 

@@ -6,8 +6,7 @@
 
 // A PSP-1000 heap tops out around 20MB and the bigger models' around 48MB. The full-detail packs (props,
 // NPCs, sounds) take about 17MB and a big map 8-18MB more, so full detail needs a heap of 40MB or more:
-// a smaller one uses the low-named packs (which now keep full-detail assets too), and maps still try the
-// full file first (map.c falls back).
+// a smaller one gets the reduced packs, and maps still try full detail first (map.c falls back).
 #define HIGH_TIER_MIN_BYTES (40u * 1024u * 1024u)
 #define USER_RAM_START 0x08800000u
 #define USER_RAM_END 0x0C000000u // the end of a 64MB model's; a PSP-1000's stops at 0x0A000000
