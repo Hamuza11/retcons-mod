@@ -97,7 +97,7 @@ def icon0():
     img = img.resize((W, H), Image.Resampling.LANCZOS)
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, W - 1, H - 1], outline=(90, 110, 130))
-    text(img, (107, 21), "Retcon's", font("bold", 15), (255, 255, 255))
+    text(img, (107, 21), "Hamada's", font("bold", 12), (255, 255, 255))
     text(img, (107, 42), "Mod", font("bold", 22), (255, 255, 255))
     d.line([(83, 57), (131, 57)], fill=ACCENT, width=2)
     text(img, (107, 67), "for PSP", font("regular", 10), (200, 210, 220), shadow=False)
@@ -107,7 +107,7 @@ def icon0():
 def pic1():
     img = backdrop(480, 272, 32, 18)
     # The menu's own text sits on the left; a quiet mark bottom right
-    text(img, (464, 252), "by Retcon", font("regular", 13), (150, 165, 180), anchor="rs", shadow=False)
+    text(img, (464, 252), "by Hamada", font("regular", 13), (150, 165, 180), anchor="rs", shadow=False)
     return img
 
 

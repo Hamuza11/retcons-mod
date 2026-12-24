@@ -1,6 +1,6 @@
 # Lua: addons and gamemodes
 
-Retcon's Mod runs Lua 5.4 with a GMod-flavoured API. If you've written GMod Lua, most of this will look
+Hamada's Mod runs Lua 5.4 with a GMod-flavoured API. If you've written GMod Lua, most of this will look
 familiar: `hook.Add`, `timer.Simple`, `player.GetAll`, `ply:Give`, `GM:PlayerSpawn`, `draw.RoundedBox`,
 `Vector`... There are fewer functions, some work a little differently (the notes say where), and a few are this
 game's own.
@@ -14,7 +14,7 @@ game's own.
 
 ## Where scripts go
 
-All in the game's `data/lua` folder (`PSP/GAME/RetconsMod/data/lua` on the memory stick).
+All in the game's `data/lua` folder (`PSP/GAME/HamadasMod/data/lua` on the memory stick).
 
 | File | Runs |
 |---|---|

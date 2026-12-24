@@ -1,4 +1,4 @@
--- Retcon's Mod: the Lua library every script gets. It's built into the EBOOT (tools/embed_lua.py) and runs
+-- Hamada's Mod: the Lua library every script gets. It's built into the EBOOT (tools/embed_lua.py) and runs
 -- before the gamemode, the autorun addons and the map's own script. A GMod-flavoured API on top of the
 -- engine's functions (_E); docs/LUA.md has the whole list.
 local E = _E

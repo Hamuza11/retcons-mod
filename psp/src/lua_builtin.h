@@ -697,7 +697,7 @@ static const struct {
     "    end\n"
     "end\n"},
 {"init.lua",
-    "-- Retcon's Mod: the Lua library every script gets. It's built into the EBOOT (tools/embed_lua.py) and runs\n"
+    "-- Hamada's Mod: the Lua library every script gets. It's built into the EBOOT (tools/embed_lua.py) and runs\n"
     "-- before the gamemode, the autorun addons and the map's own script. A GMod-flavoured API on top of the\n"
     "-- engine's functions (_E); docs/LUA.md has the whole list.\n"
     "local E = _E\n"

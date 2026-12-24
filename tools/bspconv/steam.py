@@ -98,7 +98,7 @@ def libraries():
         return _dedupe([_common_dir(p) for p in LIBRARIES])
 
     commons = []
-    for name in ("STEAM_LIBRARY", "STEAM_LIBRARIES", "STEAM_LIBRARY_PATH", "RETCONS_STEAM_LIBRARIES"):
+    for name in ("STEAM_LIBRARY", "STEAM_LIBRARIES", "STEAM_LIBRARY_PATH", "HAMADAS_STEAM_LIBRARIES", "RETCONS_STEAM_LIBRARIES"):
         value = os.environ.get(name)
         if not value:
             continue
@@ -159,7 +159,7 @@ def normalize_gmod(path):
 
 def gmod_dir():
     """The GarrysMod install folder, or None if it cannot be found."""
-    env = os.environ.get("GMOD_DIR") or os.environ.get("RETCONS_GMOD")
+    env = os.environ.get("GMOD_DIR") or os.environ.get("HAMADAS_GMOD") or os.environ.get("RETCONS_GMOD")
     if env:
         p = normalize_gmod(env)
         if p and os.path.isdir(os.path.join(p, "garrysmod")):

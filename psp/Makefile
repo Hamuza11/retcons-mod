@@ -15,7 +15,7 @@ LIBS = -llua -lmbedtls -lmbedx509 -lmbedcrypto -lz -lpspgum -lpspgu -lpspdebug -
 
 EXTRA_TARGETS = EBOOT.PBP
 # The XMB's name for it. The SDK puts it in '...' for the shell, so the apostrophe is written '\''
-PSP_EBOOT_TITLE = Retcon'\''s Mod
+PSP_EBOOT_TITLE = Hamada'\''s Mod
 # XMB icon and background, drawn by tools/make_psp_icons.py
 PSP_EBOOT_ICON = ICON0.PNG
 PSP_EBOOT_PIC1 = PIC1.PNG
@@ -31,5 +31,8 @@ LUA_FILES = $(wildcard lua/*.lua lua/*/*.lua)
 src/lua_builtin.h: $(LUA_FILES) ../tools/embed_lua.py
 	python3 ../tools/embed_lua.py lua $@
 src/script.o: src/lua_builtin.h
+
+# PARAM.SFO holds the XMB title: rebuild it when this Makefile (and so the title) changes
+$(PSP_EBOOT_SFO): Makefile
 
 -include $(OBJS:.o=.d)

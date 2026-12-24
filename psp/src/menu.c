@@ -658,7 +658,7 @@ static void draw_logo(void) {
         ui_image(logo, 20, 18, w * s, h * s, 0xFFFFFFFF);
         ui_text_shadow(FONT_BOLD, 22, 20 + h * s + 2, 0xFFFFFFFF, ALIGN_LEFT, "for PSP"); // the logo has the name
     } else {
-        ui_text_shadow(FONT_TITLE, 20, 20, 0xFFFFFFFF, ALIGN_LEFT, "Retcon's Mod");
+        ui_text_shadow(FONT_TITLE, 20, 20, 0xFFFFFFFF, ALIGN_LEFT, "Hamada's Mod");
     }
 }
 

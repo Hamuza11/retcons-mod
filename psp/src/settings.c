@@ -137,13 +137,14 @@ static const CreditLine k_credits[] = {
     {FONT_LARGE, C_TEXT, "PS2GMOD"},
     {FONT_SMALL, C_TEXT, "A Garry's Mod-style sandbox for the PS2"},
 #else
-    {FONT_LARGE, C_TEXT, "Retcon's Mod"},
+    {FONT_LARGE, C_TEXT, "Hamada's Mod"},
     {FONT_SMALL, C_TEXT, "A physics sandbox for the PSP"},
-    {FONT_SMALL, C_TEXT, "(formerly PSP Sandbox)"},
+    {FONT_SMALL, C_TEXT, "(formerly Retcon's Mod)"},
 #endif
     {-1, 0, NULL},
-    {FONT_BOLD, C_HEAD, "Created by"},
+    {FONT_BOLD, C_HEAD, "Original game by"},
     {FONT_LARGE, C_NAME, "Retcon"},
+    {FONT_SMALL, C_TEXT, "Retcon's Mod"},
     {-1, 0, NULL},
     {FONT_BOLD, C_HEAD, "Source engine and Half-Life 2"},
     {FONT_SMALL, C_TEXT, "Valve"},

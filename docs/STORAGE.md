@@ -1,6 +1,6 @@
 # Storage: compressed game data and the 128 MB fitter (1.18.0)
 
-Retcon's Mod keeps game data compressed on the Memory Stick. From 1.18.0 the converter packs data
+Hamada's Mod keeps game data compressed on the Memory Stick. From 1.18.0 the converter packs data
 with LZMA (`RPKX`), which is much smaller than the zlib containers (`RPKZ`) of 1.17.0. The engine
 still reads raw files, 1.17.0 `RPKZ` files and the new `RPKX` files. Data from 1.16.0 or 1.17.0 can
 be upgraded in place without converting the maps again.
@@ -114,7 +114,7 @@ bash tools/bspconv.sh storage              # size on the card, uncompressed size
 ```
 
 Add `--data PATH` to use another data folder, such as a release folder's
-`PSP/GAME/RetconsMod/data`. `packdata` and `storage` refuse the game folder itself and tell you to
+`PSP/GAME/HamadasMod/data`. `packdata` and `storage` refuse the game folder itself and tell you to
 use its `data` folder.
 
 `packdata` replaces each file through a temporary file, keeps the unpacked contents intact, and is

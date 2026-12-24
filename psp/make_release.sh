@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds release/PSP/GAME/RetconsMod/ (EBOOT.PBP + data/), laid out the way a PSP memory stick or PPSSPP
+# Builds release/PSP/GAME/HamadasMod/ (EBOOT.PBP + data/), laid out the way a PSP memory stick or PPSSPP
 # expects. Files are hard links to the build's own (no extra disk space); the PS2-only NPC pack and saves
 # are left out. Copy the release/PSP folder onto the memory stick / PPSSPP's folder, merging with any PSP
 # folder there.
@@ -13,8 +13,8 @@
 #                                         was made here, or since --since DATE. Copy it over the install the
 #                                         same way: it replaces just those files.
 #   --since DATE (e.g. 2026-10-16)        what changed since that date or time
-#   --folder NAME                         the game's folder on the memory stick (RetconsMod; PSPSandbox for
-#                                         an install from before 1.10.0, so an update lands on top of it)
+#   --folder NAME                         the game's folder on the memory stick (HamadasMod; RetconsMod or
+#                                         PSPSandbox for an older install, so an update lands on top of it)
 #   --max-mb N                            the size to warn over in --dev (default 500)
 # Windows PowerShell: psp/make_release.ps1 takes -Dev, -Update, -Since, -Folder and -MaxMB.
 set -euo pipefail
@@ -23,7 +23,7 @@ psp="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dev=0
 update=0
 since=""
-folder="RetconsMod"
+folder="HamadasMod"
 max_mb=500
 
 usage() {

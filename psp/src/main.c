@@ -23,13 +23,13 @@
 #include "ui.h"
 #include "update.h"
 
-PSP_MODULE_INFO("RetconsMod", PSP_MODULE_USER, 0, 1);
+PSP_MODULE_INFO("HamadasMod", PSP_MODULE_USER, 0, 1);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 // Take all user memory except 1MB, which the kernel needs for thread stacks and file buffers.
 PSP_HEAP_SIZE_KB(-1024);
 
 static volatile int g_running = 1;
-static int g_moved_saves; // move_saves_across brought saves over from PSP Sandbox's folder
+static const char *g_moved_from; // old folder name move_saves_across brought saves over from
 
 static int copy_file(const char *from, const char *to) {
     FILE *a = fopen(from, "rb");
@@ -47,44 +47,59 @@ static int copy_file(const char *from, const char *to) {
     return 1;
 }
 
-// The release puts the game in PSP/GAME/RetconsMod (it was PSP/GAME/PSPSandbox). The first time it runs
-// from a new folder, it copies your saves over from a PSPSandbox folder beside it: settings, achievements,
-// Workshop choices, servers and saved builds. Nothing happens once it has settings of its own, and the old
-// folder stays as it was. eboot: argv[0], "ms0:/PSP/GAME/RetconsMod/EBOOT.PBP".
+// One old brand's data folder (RetconsMod or PSPSandbox): copies settings, achievements, Workshop
+// choices, servers and saved builds into this folder's data. Returns 1 if anything came over.
+static int copy_saves_from(const char *prefix, size_t prefix_len, const char *old_name) {
+    char old[256], from[320], to[96];
+    int copied = 0;
+    snprintf(old, sizeof(old), "%.*s%s/data", (int)prefix_len, prefix, old_name);
+    static const char *const files[] = {"settings.cfg", "achievements.cfg", "workshop.cfg", "servers.cfg"};
+    for (int i = 0; i < 4; i++) {
+        snprintf(from, sizeof(from), "%s/%s", old, files[i]);
+        snprintf(to, sizeof(to), "data/%s", files[i]);
+        copied |= copy_file(from, to);
+    }
+    snprintf(from, sizeof(from), "%s/saves", old);
+    SceUID d = sceIoDopen(from);
+    if (d >= 0) {
+        sceIoMkdir("data/saves", 0777);
+        SceIoDirent ent;
+        memset(&ent, 0, sizeof(ent));
+        while (sceIoDread(d, &ent) > 0) {
+            if (ent.d_name[0] != '.' && FIO_S_ISREG(ent.d_stat.st_mode)) {
+                snprintf(from, sizeof(from), "%.200s/saves/%.100s", old, ent.d_name);
+                snprintf(to, sizeof(to), "data/saves/%.80s", ent.d_name);
+                copied |= copy_file(from, to);
+            }
+            memset(&ent, 0, sizeof(ent));
+        }
+        sceIoDclose(d);
+    }
+    if (copied) g_moved_from = old_name;
+    return copied;
+}
+
+// The release puts the game in PSP/GAME/HamadasMod (it was PSP/GAME/RetconsMod, and PSP/GAME/PSPSandbox
+// before that). The first time it runs from a new folder, it copies your saves over from a RetconsMod or
+// PSPSandbox folder beside it. Nothing happens once it has settings of its own, and the old folder stays
+// as it was. eboot: argv[0], "ms0:/PSP/GAME/HamadasMod/EBOOT.PBP".
 static void move_saves_across(const char *eboot) {
     if (!eboot) return;
     const char *end = strrchr(eboot, '/'); // the game's folder ends here
     const char *start = end;
-    while (start > eboot && start[-1] != '/') start--;
-    if (!end || start == eboot || strncasecmp(start, "PSPSandbox", (size_t)(end - start)) == 0) return;
+    while (start && start > eboot && start[-1] != '/') start--;
+    if (!end || !start || start == eboot) return;
     FILE *own = fopen("data/settings.cfg", "rb");
     if (own) {
         fclose(own);
         return;
     }
-    char old[256], from[320], to[96];
-    snprintf(old, sizeof(old), "%.*sPSPSandbox/data", (int)(start - eboot), eboot);
-    static const char *const files[] = {"settings.cfg", "achievements.cfg", "workshop.cfg", "servers.cfg"};
-    for (int i = 0; i < 4; i++) {
-        snprintf(from, sizeof(from), "%s/%s", old, files[i]);
-        snprintf(to, sizeof(to), "data/%s", files[i]);
-        g_moved_saves |= copy_file(from, to);
+    size_t own_len = (size_t)(end - start);
+    static const char *const old_names[] = {"RetconsMod", "PSPSandbox"}; // newest first
+    for (int i = 0; i < 2; i++) {
+        if (own_len == strlen(old_names[i]) && strncasecmp(start, old_names[i], own_len) == 0) continue;
+        if (copy_saves_from(eboot, (size_t)(start - eboot), old_names[i])) return;
     }
-    snprintf(from, sizeof(from), "%s/saves", old);
-    SceUID d = sceIoDopen(from);
-    if (d < 0) return;
-    sceIoMkdir("data/saves", 0777);
-    SceIoDirent ent;
-    memset(&ent, 0, sizeof(ent));
-    while (sceIoDread(d, &ent) > 0) {
-        if (ent.d_name[0] != '.' && FIO_S_ISREG(ent.d_stat.st_mode)) {
-            snprintf(from, sizeof(from), "%.200s/saves/%.100s", old, ent.d_name);
-            snprintf(to, sizeof(to), "data/saves/%.80s", ent.d_name);
-            g_moved_saves |= copy_file(from, to);
-        }
-        memset(&ent, 0, sizeof(ent));
-    }
-    sceIoDclose(d);
 }
 static int g_ignore_input; // set by "lockinput" in autoload.txt, for unattended test runs
 
@@ -120,8 +135,8 @@ static void draw_loading(const char *name) {
             if (ui_map_thumb(name, 240 - 64, 56, 128, 128)) ui_outline(240 - 65, 55, 130, 130, 0x80FFFFFF);
             ui_text_shadow(FONT_LARGE, 240, 196, 0xFFFFFFFF, ALIGN_CENTER, name);
         } else {
-            ui_text_shadow(FONT_TITLE, 240, 100, 0xFFFFFFFF, ALIGN_CENTER, "Retcon's Mod");
-            ui_text_shadow(FONT_SMALL, 240, 150, 0xFFE0E0E0, ALIGN_CENTER, "by Retcon");
+            ui_text_shadow(FONT_TITLE, 240, 100, 0xFFFFFFFF, ALIGN_CENTER, "Hamada's Mod");
+            ui_text_shadow(FONT_SMALL, 240, 150, 0xFFE0E0E0, ALIGN_CENTER, "by Hamada");
         }
         ui_text_shadow(FONT_SMALL, 240, 246, 0xFFFFFFFF, ALIGN_CENTER, "Loading...");
         ui_end();
@@ -248,8 +263,10 @@ int main(int argc, char *argv[]) {
     int in_game = run_autoload(status, sizeof(status));
     if (status[0]) {
         menu_set_error(status);
-    } else if (g_moved_saves) {
-        menu_set_error("Your saves came over from PSP/GAME/PSPSandbox");
+    } else if (g_moved_from) {
+        char moved[96];
+        snprintf(moved, sizeof(moved), "Your saves came over from PSP/GAME/%s", g_moved_from);
+        menu_set_error(moved);
     }
 
     InputState in;

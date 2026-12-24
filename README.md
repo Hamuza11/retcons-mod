@@ -1,13 +1,13 @@
-# Retcon's Mod
+# Hamada's Mod
 
-A physics sandbox for the PSP, by Retcon. Current version: **1.18.0** (shown in the main menu's corner,
-set in `psp/src/version.h`).
+A physics sandbox for the PSP. Current version: **1.18.0** (shown in the main menu's corner, set in
+`psp/src/version.h`). Hamada's Mod is a rebranded fork of [Retcon's Mod](https://github.com/retcon26/retcons-mod)
+by Retcon (it was PSP Sandbox before that).
 
-**Retcon's Mod is PSP Sandbox's new name.** From 1.10.0 everything uses it: the repositories are
-`retcons-mod` and `retcons-mod-server` (GitHub forwards the old `psp-sandbox` links), the game's folder on the
-memory stick is `PSP/GAME/RetconsMod`, and the dedicated server is `retcons-mod-server`. The first time the game
-runs from its new folder, it brings your saves over from `PSP/GAME/PSPSandbox` (settings, achievements, Workshop
-choices, servers and saved builds); delete the old folder once you're happy.
+**Hamada's Mod has new folder names.** The game's folder on the memory stick is `PSP/GAME/HamadasMod`. The
+first time the game runs from its new folder, it brings your saves over from `PSP/GAME/RetconsMod` (or
+`PSP/GAME/PSPSandbox` for an older install): settings, achievements, Workshop choices, servers and saved
+builds. Delete the old folder once you're happy.
 
 - **`psp/`**: the engine, written from scratch in C for the PSP. It draws with the GE (the PSP's graphics chip)
   directly and has its own physics, ragdolls, sound mixer, NPCs, multiplayer and Lua scripting.
@@ -80,7 +80,7 @@ earlier; see [docs/STORAGE.md](docs/STORAGE.md).
 ## Playing
 
 `psp/make_release.sh` (on Ubuntu; `psp/make_release.ps1` on Windows) lays the game out ready to copy:
-`psp/release/PSP/GAME/RetconsMod/` holds `EBOOT.PBP`, `CONTROLS.txt` and the `data` folder.
+`psp/release/PSP/GAME/HamadasMod/` holds `EBOOT.PBP`, `CONTROLS.txt` and the `data` folder.
 
 - **Real PSP** (needs custom firmware for homebrew): copy `release/PSP` to the root of the memory stick.
 - **PPSSPP on PC:** File > Load, and pick `EBOOT.PBP` in that folder (the `data` folder must sit next to it).
@@ -207,7 +207,7 @@ nearest lamps or lights that are on light the world, on top of your flashlight.
 ## Screenshots
 
 **Pause menu > Screenshot** saves the screen as you see it (with the HUD, without the pause menu) as a PNG in
-`PSP/PHOTO/RetconsMod/` on the memory stick, or the PSP Go's internal storage. The XMB's **Photo** app shows
+`PSP/PHOTO/HamadasMod/` on the memory stick, or the PSP Go's internal storage. The XMB's **Photo** app shows
 them, and on a PC they're ordinary PNG files, named after the map: `gm_construct_0001.png`, `_0002` and so on.
 In PPSSPP they're in its `memstick` folder (`Documents/PPSSPP` on Windows) under `PSP/PHOTO`.
 
@@ -303,7 +303,7 @@ Main menu > Achievements lists 20, with progress bars for the counted ones. They
 | Deja Vu | Load a saved build on a different map from the one it was built on |
 | Online | Join a dedicated server |
 | On the Air | Host a game over Wi-Fi that someone joins |
-| Yes, I'm the real Retcon | Play on a dedicated server with your name set to Retcon |
+| Yes, I'm the real Hamada | Play on a dedicated server with your name set to Hamada |
 | Hide in Plain Sight | Win a round of Prop Hunt as a prop, still hidden at the end |
 | Survivor | Live through wave 10 of Zombie Survival |
 | Top Frag | Win a game of Deathmatch (against at least one other player) |
@@ -517,7 +517,7 @@ Mod is somewhere unusual, pass `--gmod /path/to/GarrysMod` to a converter comman
 **Get the code.** In Ubuntu:
 
 ```bash
-git clone https://github.com/retcon26/retcons-mod.git
+git clone https://github.com/Hamuza11/retcons-mod.git
 cd retcons-mod
 ```
 
@@ -546,7 +546,7 @@ Make the folder to copy. In Ubuntu, in the `retcons-mod` folder:
 bash psp/make_release.sh
 ```
 
-This makes `psp/release/PSP/GAME/RetconsMod/`. Copy `psp/release/PSP` onto the memory stick (or into PPSSPP's
+This makes `psp/release/PSP/GAME/HamadasMod/`. Copy `psp/release/PSP` onto the memory stick (or into PPSSPP's
 `memstick` folder), merging it with the `PSP` folder that's already there. Add `--dev` for a smaller build
 (`psp/release_dev/`, under 500 MB) with only the maps in [psp/dev_maps.txt](psp/dev_maps.txt), which is
 quicker to copy and test with.
@@ -554,8 +554,9 @@ quicker to copy and test with.
 **Updating a PSP you've already copied the game to:** `bash psp/make_release.sh --update` makes
 `psp/update/` with the game and only the data that changed since you last made a release or update folder (the
 first time, say from when: `--update --since 2026-10-16`). Copy `psp/update/PSP` over the memory stick's `PSP` folder
-in the same way; it replaces just those files. If your install is still in `PSP/GAME/PSPSandbox` (from before
-1.10.0), add `--folder PSPSandbox` so the update lands on top of it.
+in the same way; it replaces just those files. If your install is still in `PSP/GAME/RetconsMod` or
+`PSP/GAME/PSPSandbox` (an older install), add `--folder RetconsMod` or `--folder PSPSandbox` so the update
+lands on top of it.
 
 On Windows, `psp/make_release.ps1` does the same with `-Dev`, `-Update`, `-Since`, `-Folder` and `-MaxMB`.
 
@@ -615,8 +616,9 @@ and pushing, run this in Ubuntu (it needs the [GitHub CLI](https://cli.github.co
 bash psp/publish_release.sh
 ```
 
-On Windows, use `powershell -File psp/publish_release.ps1`. Both take `--repo OWNER/REPO` (`-Repo` in
-PowerShell) to publish to another repository, such as a fork.
+On Windows, use `powershell -File psp/publish_release.ps1`. Both publish to `Hamuza11/retcons-mod` by default
+and check that your commit is on that repository's branch. Add `--repo OWNER/REPO` (`-Repo` in PowerShell) to
+publish to another repository.
 
 It makes the release `vX.Y.Z` with the changelog's section as its notes. Only `EBOOT.PBP` is published, never
 game data. If a version changes the converter so that older data stops working, bump `GAME_DATA_VERSION` in

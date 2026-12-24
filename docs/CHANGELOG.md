@@ -1,7 +1,8 @@
-# Retcon's Mod: every version
+# Hamada's Mod: every version
 
-Retcon's Mod (formerly PSP Sandbox) for the PSP, newest first. The version shows in the main menu's corner. The
-README's table has only the latest three; this page has them all.
+Hamada's Mod (formerly Retcon's Mod, originally PSP Sandbox) for the PSP, newest first. The version shows in
+the main menu's corner. The README's table has only the latest three; this page has them all. Hamada's Mod is
+a rebranded fork of Retcon's Mod by Retcon.
 
 **Multiplayer** needs everyone on a version with the same network protocol (the "Plays with" column). Games of
 another protocol don't show up in Join Game or Online Servers.

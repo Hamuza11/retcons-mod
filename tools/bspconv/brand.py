@@ -1,5 +1,5 @@
-"""Retcon's Mod's own logo for the menus (ui.pak's "logo" image), drawn here so the game carries no
-other game's branding: an orange badge with an R, and the name beside it. 256x64, transparent.
+"""Hamada's Mod logo for the menus (ui.pak's "logo" image), drawn here so the game carries no
+other game's branding: an orange badge with an H, and the name beside it. 256x64, transparent.
 
     python3 -m bspconv.brand logo.png     (writes a preview)
 """
@@ -47,15 +47,15 @@ def draw_logo(width=256, height=64):
     img.paste(grad, (x0, y0), mask)
     d = ImageDraw.Draw(img)
     d.rounded_rectangle([x0, y0, x0 + s - 1, y0 + s - 1], radius=s // 5, outline=OUTLINE + (255,), width=k)
-    # The R, white with a dark edge
+    # The H, white with a dark edge
     f = _font(int(s * 0.78))
     cx, cy = x0 + s // 2, y0 + s // 2 + k
-    d.text((cx + k, cy + 2 * k), "R", font=f, fill=(90, 40, 10, 200), anchor="mm")
-    d.text((cx, cy), "R", font=f, fill=(255, 255, 255, 255), anchor="mm", stroke_width=k, stroke_fill=OUTLINE + (255,))
+    d.text((cx + k, cy + 2 * k), "H", font=f, fill=(90, 40, 10, 200), anchor="mm")
+    d.text((cx, cy), "H", font=f, fill=(255, 255, 255, 255), anchor="mm", stroke_width=k, stroke_fill=OUTLINE + (255,))
 
-    # The name: "Retcon's" over "MOD"
+    # The name: "Hamada's" over "MOD"
     tx = x0 + s + 7 * k
-    d.text((tx, 2 * k), "Retcon's", font=_font(29 * k), fill=(255, 255, 255, 255), anchor="la",
+    d.text((tx, 2 * k), "Hamada's", font=_font(29 * k), fill=(255, 255, 255, 255), anchor="la",
            stroke_width=2 * k, stroke_fill=(20, 20, 20, 255))
     d.text((tx + k, 34 * k), "MOD", font=_font(24 * k), fill=ORANGE_TOP + (255,), anchor="la",
            stroke_width=2 * k, stroke_fill=(20, 20, 20, 255))

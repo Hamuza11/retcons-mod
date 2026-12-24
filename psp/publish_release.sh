@@ -11,7 +11,7 @@
 set -euo pipefail
 
 psp="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="retcon26/retcons-mod"
+repo="Hamuza11/retcons-mod"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -57,11 +57,12 @@ then
     exit 1
 fi
 
-# The release is made from what's on GitHub, so the version must be pushed
+# The release is made from what's on GitHub, so this commit must be pushed to the target repo
 branch="$(git -C "$psp" rev-parse --abbrev-ref HEAD)"
-git -C "$psp" fetch -q origin "$branch"
-if [ "$(git -C "$psp" rev-parse HEAD)" != "$(git -C "$psp" rev-parse "origin/$branch")" ]; then
-    echo "error: Push first: the release is tagged on GitHub's $branch, which isn't this commit" >&2
+head_sha="$(git -C "$psp" rev-parse HEAD)"
+remote_sha="$(git -C "$psp" ls-remote "https://github.com/$repo.git" "refs/heads/$branch" | awk 'NR == 1 { print $1 }')"
+if [ -z "$remote_sha" ] || [ "$remote_sha" != "$head_sha" ]; then
+    echo "error: Push first: the release is made from $repo, and its $branch isn't this commit" >&2
     exit 1
 fi
 if [ -n "$(git -C "$psp" status --porcelain -- src)" ]; then
@@ -75,7 +76,7 @@ if ! tr -d '\r' < "$changelog" | grep -qxF "## $ver"; then
     echo "error: docs/CHANGELOG.md has no '## $ver' section" >&2
     exit 1
 fi
-notes_tmp="$(mktemp "${TMPDIR:-/tmp}/retconsmod-notes-$ver.XXXXXX.md")"
+notes_tmp="$(mktemp "${TMPDIR:-/tmp}/hamadasmod-notes-$ver.XXXXXX.md")"
 trap 'rm -f "$notes_tmp"' EXIT
 python3 - "$changelog" "$ver" "$data" > "$notes_tmp" <<'PY'
 import sys
@@ -101,7 +102,7 @@ if ! command -v gh >/dev/null 2>&1; then
     exit 1
 fi
 
-gh release create "v$ver" "$eboot" --repo "$repo" --target "$branch" --title "Retcon's Mod $ver" \
+gh release create "v$ver" "$eboot" --repo "$repo" --target "$branch" --title "Hamada's Mod $ver" \
     --notes-file "$notes_tmp"
 rm -f "$notes_tmp"
 trap - EXIT

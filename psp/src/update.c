@@ -29,7 +29,7 @@
 #include "ui.h"
 #include "version.h"
 
-#define REPO "retcon26/retcons-mod" // GitHub forwards the old name, psp-sandbox
+#define REPO "Hamuza11/retcons-mod" // the fork that publishes Hamada's Mod
 #define ASSET "EBOOT.PBP"
 #define LOG_PATH "data/update.log"
 #define JSON_MAX (64 * 1024) // the release's JSON; its assets come before the long notes
@@ -187,7 +187,7 @@ static int tls_init(void) {
     mbedtls_ssl_config_init(&g_conf);
     int r = mbedtls_x509_crt_parse(&g_ca, (const unsigned char *)k_root_certs, sizeof(k_root_certs));
     if (r < 0) return fail("Couldn't read the built-in certificates (-0x%04X)", -r);
-    static const char pers[] = "RetconsMod update";
+    static const char pers[] = "HamadasMod update";
     r = mbedtls_ctr_drbg_seed(&g_drbg, gather_entropy, NULL, (const unsigned char *)pers, sizeof(pers));
     if (r) return fail("Couldn't start the random generator (-0x%04X)", -r);
     r = mbedtls_ssl_config_defaults(&g_conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
@@ -408,7 +408,7 @@ static int https_get(const char *start_url, const char *accept, Sink sink, int *
         }
         int api = strcmp(host, "api.github.com") == 0;
         int n = snprintf(g_req, sizeof(g_req),
-                         "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: RetconsMod/%s (PSP)\r\nAccept: %s\r\n%s"
+                         "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: HamadasMod/%s (PSP)\r\nAccept: %s\r\n%s"
                          "Connection: close\r\n\r\n",
                          path, host, GAME_VERSION, accept, api ? "X-GitHub-Api-Version: 2022-11-28\r\n" : "");
         if (n >= (int)sizeof(g_req) || !conn_write(c, g_req, n)) {
@@ -862,7 +862,7 @@ void update_page_open(void) {
     FILE *f = fopen(LOG_PATH, "w");
     if (f) {
         time_t now = time(NULL);
-        fprintf(f, "Retcon's Mod %s update check, %s", current_version(), ctime(&now));
+        fprintf(f, "Hamada's Mod %s update check, %s", current_version(), ctime(&now));
         fprintf(f, "EBOOT: %s\n", U.eboot);
         fclose(f);
     }
@@ -1039,7 +1039,7 @@ void update_page_draw(float x, float y, float w, float h) {
         ui_text(FONT_BOLD, tx, ty, C_GOOD, ALIGN_LEFT, buf);
         ty += ui_line_height(FONT_BOLD) + 4;
         wrap(tx, ty, tw, bottom, C_TEXT,
-             "Quit and start Retcon's Mod again to play it. This version is kept as EBOOT.OLD in the game's "
+             "Quit and start Hamada's Mod again to play it. This version is kept as EBOOT.OLD in the game's "
              "folder: rename it back to EBOOT.PBP to go back.");
         hint = "X: quit    O: back";
         break;

@@ -1,4 +1,4 @@
-RETCON'S MOD (FORMERLY PSP SANDBOX) - CONTROLS  (v1.18.0)
+HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v1.18.0)
 =========================================
 
 ON FOOT                      PSP
@@ -158,7 +158,7 @@ PAUSE MENU (Start)
   Resume Game, Options, Saves, Screenshot, Toggle Noclip, Freeze All Props,
   Clean Up Props (also clears blood), Disconnect
   Screenshot saves the screen (without this menu) as a PNG in PSP/PHOTO/
-  RetconsMod, where the XMB's Photo app finds it.
+  HamadasMod, where the XMB's Photo app finds it.
   D-pad Up / Down to choose, X to select, Circle or Start to resume.
 
 
