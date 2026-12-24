@@ -1,5 +1,7 @@
 # Hamada's Mod
 
+[![Get it on PSPStore](https://pspstore.baboonlabs.io/badge.svg)](https://pspstore.baboonlabs.io/app/hamada-s-mod)
+
 A physics sandbox for the PSP. Current version: **1.19.0** (shown in the main menu's corner, set in
 `psp/src/version.h`). Hamada's Mod is a rebranded fork of [Retcon's Mod](https://github.com/retcon26/retcons-mod)
 by Retcon (it was PSP Sandbox before that).
