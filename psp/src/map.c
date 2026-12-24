@@ -140,6 +140,27 @@ int map_load(Map *m, const char *name, char *err, int err_len) {
     SECTION(m->verts, PmapVertex, 'V', 'E', 'R', 'T', unused);
     SECTION(m->indices, uint16_t, 'I', 'N', 'D', 'X', unused);
     SECTION(m->batches, PmapBatch, 'B', 'T', 'C', 'H', m->num_batches);
+    // v7 maps store visibility bits in spatial order: reject a missing or invalid PVSM instead of
+    // testing the wrong bits. Older maps have no PVSM and use bit i for batch i.
+    if (h->version >= 7) {
+        const PmapSection *pm = pak_find(h, PMAP_SECTION_ID('P', 'V', 'S', 'M'));
+        if (!pm || m->num_batches < 0 || pm->count != (uint32_t)m->num_batches ||
+            pm->size < (uint32_t)m->num_batches * sizeof(uint32_t) || pm->offset > m->file_size ||
+            pm->size > m->file_size - pm->offset) {
+            snprintf(err, err_len, "%s: missing or bad PVSM", path);
+            map_free(m);
+            return -3;
+        }
+        const uint32_t *pvs_bit = (const uint32_t *)(base + pm->offset);
+        for (int i = 0; i < m->num_batches; i++) {
+            if (pvs_bit[i] >= (uint32_t)m->num_batches) {
+                snprintf(err, err_len, "%s: bad PVSM", path);
+                map_free(m);
+                return -3;
+            }
+        }
+        m->pvs_map = pvs_bit;
+    }
     SECTION(m->planes, PmapPlane, 'P', 'L', 'A', 'N', unused);
     SECTION(m->nodes, PmapNode, 'N', 'O', 'D', 'E', m->num_nodes);
     SECTION(m->leafs, PmapLeaf, 'L', 'E', 'A', 'F', m->num_leafs);
@@ -643,8 +664,9 @@ void map_draw(const Map *m, const Camera *cam, MapDrawStats *stats) {
     int cur_tex = -1;
     int cur_flags = 0;
     for (int i = 0; i < m->num_batches; i++) {
-        if (row && !(row[i >> 5] & (1u << (i & 31)))) {
-            continue;
+        if (row) {
+            uint32_t bit = m->pvs_map ? m->pvs_map[i] : (uint32_t)i;
+            if (!(row[bit >> 5] & (1u << (bit & 31)))) continue;
         }
         stats->batches_visible++;
         const PmapBatch *b = &m->batches[i];

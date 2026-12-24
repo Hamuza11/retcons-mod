@@ -10,7 +10,7 @@ import struct
 from .pakpack import pack_bytes
 
 PMAP_MAGIC = b"PMAP"
-PMAP_VERSION = 6  # 6: coded visibility (PVSZ, SPVZ) and box-bevel brushes (collision.py)
+PMAP_VERSION = 7  # 7: PVSM spatial visibility bit order (required); 6: coded visibility (PVSZ, SPVZ), box-bevels
 MAX_TEX_LEVELS = 5
 
 BATCH_ALPHATEST = 1

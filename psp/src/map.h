@@ -21,6 +21,7 @@ typedef struct {
     const uint16_t *indices;
     const PmapBatch *batches;
     int num_batches;
+    const uint32_t *pvs_map; // "PVSM" (v7): batch i's bit position in visibility rows (NULL on older maps = i)
     const PmapPlane *planes;
     const PmapNode *nodes;
     int num_nodes;

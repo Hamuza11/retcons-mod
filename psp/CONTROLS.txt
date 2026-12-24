@@ -1,4 +1,4 @@
-HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v1.18.0)
+HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v1.19.0)
 =========================================
 
 ON FOOT                      PSP
@@ -73,10 +73,16 @@ Tool Gun
          No-Collide, Weight, Thruster, Hoverball, Explosive, Slider,
          Inflator, Deflator (resize ragdoll body parts), Camera, Wheel,
          Winch, Hydraulic, Lamp, Light, Button, Emitter (L: change effect),
-         Face Poser, Finger Poser (L: change expression / hand pose)
+         Creator, Face Poser, Finger Poser (L: change expression / hand pose)
   Use (D-pad Right) on a prop switches its thrusters, hoverballs, wheel
   motors, winches, hydraulics, lamps, lights and emitters. Use on a button
   switches the whole contraption it was linked to.
+
+Creator (Tool Gun)
+  Spawn the mapped prop      R
+  Map a prop                 In the spawn menu, Square on a prop selects it
+                             for Creator mode and takes out the Tool Gun
+  PHX Cube is mapped by default.
 
 Face Poser and Finger Poser (Tool Gun)
   Pose the ragdoll you aim at R
@@ -123,6 +129,7 @@ SPAWN MENU (tap Select)
   L / R               Switch between Categories, Items and Tools panels
   D-pad               Move around a panel (Right/Left also steps between panels)
   X                   Spawn the item / pick the tool
+  Square              On a prop: map it to Creator mode and take out the Tool Gun
   Circle or Select    Close
   Start               Close and pause
   Spawnlists: Recent (what you last spawned), your lists, NPCs, Ragdolls, Workshop and

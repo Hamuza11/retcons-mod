@@ -95,9 +95,12 @@ def convert_one(name, bsp, item, gmod, out_dir):
 
     lines = []
     try:
+        # Resolve the map's content folders once for both detail levels.
+        cdirs = content_dirs(item)
+        fallback = mounted_dirs()
         for tier, suffix in (("high", ""), ("low", ".low")):
             convert_map(bsp, gmod, os.path.join(out_dir, f"{name}{suffix}.pmap"), tier, log=lines.append,
-                        content_dirs=content_dirs(item), fallback_dirs=mounted_dirs())
+                        content_dirs=cdirs, fallback_dirs=fallback)
     except Exception as e:  # one map failing doesn't stop the rest
         return f"FAIL {name}: {type(e).__name__}: {e}"
     wrote = next((l for l in lines if "wrote" in l), "").strip()

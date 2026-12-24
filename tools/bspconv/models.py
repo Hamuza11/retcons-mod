@@ -262,13 +262,15 @@ def _phy_mass(phy):
         return None
 
 
-def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None, root_lod=0):
+def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None, root_lod=0,
+               strict=False):
     """bodygroups: {bodypart name prefix: sub-model index} to show other than each bodypart's first
     (e.g. {"headcrab": 1} puts the headcrab on a zombie). Meshes remember their bodypart in .group.
     force_lod: that LOD whatever its size (None if the model has no such LOD), never decimated.
     root_lod: the LOD to start from, like Source's r_rootlod (2 = Model Detail: Low; 0 = the most
     detailed LOD that fits). It is clamped to the model's valid LODs; models with no coarser LOD get
-    simplified to max_tris when they are over it."""
+    simplified to max_tris when they are over it. strict: simplify whenever the model is over max_tris,
+    not only past the 1.5x tolerance (for a shared budget between models)."""
     mdl = fs.read(mdl_path)
     if mdl is None or mdl[:4] != b"IDST":
         return None
@@ -476,7 +478,7 @@ def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, f
     pts = [v[5:8] for mesh in m.meshes for v in mesh.verts]
     m.mins = tuple(min(p[k] for p in pts) for k in range(3))
     m.maxs = tuple(max(p[k] for p in pts) for k in range(3))
-    if m.tris > max_tris * (1.0 if root_lod > 0 else 1.5) and decimate:
+    if m.tris > max_tris * (1.0 if (strict or root_lod > 0) else 1.5) and decimate:
         _decimate(m, max_tris)
     _fix_winding(m)
     return m
@@ -558,43 +560,70 @@ def _decimate(m, target):
     _qem_decimate(m, target)
 
 
-def _split_budget(counts, target):
-    """Splits a triangle budget across parts by size, keeping up to four triangles for small parts."""
+def _split_budget(counts, target, weights=None):
+    """Splits a triangle budget across parts by importance (surface area x triangle count when
+    weights are given), keeping up to four triangles for small parts within a limited floor pool.
+    Tiny detailed pieces still survive, but many of them cannot take the budget from the main shape."""
     total = sum(counts)
     if total <= target or total <= 0:
         return list(counts)
     n = len(counts)
     budget = [0] * n
     active = [i for i, c in enumerate(counts) if c > 0]
+    if not active:
+        return budget
+    w = [max(0.0, float(weights[i])) if (weights is not None and i < len(weights)) else float(counts[i])
+         for i in range(n)]
+    if sum(w[i] for i in active) <= 0:
+        w = [float(c) for c in counts]
     if target < len(active):
-        for i in sorted(active, key=lambda i: counts[i], reverse=True)[:max(0, target)]:
+        for i in sorted(active, key=lambda i: (w[i], counts[i]), reverse=True)[:max(0, target)]:
             budget[i] = 1
         return budget
     for i in active:
         budget[i] = 1
     extra = target - len(active)
-    for i in sorted(active, key=lambda i: counts[i]):
-        add = min(counts[i] - 1, 3, extra)
-        budget[i] += add
-        extra -= add
-        if extra <= 0:
+    if extra <= 0:
+        return budget
+    # Keep up to four triangles on every part, but spend at most a fifth of the budget on those
+    # floors; other small parts get one triangle each and the rest goes by importance.
+    floor_pool = min(extra, max(0, target // 5))
+    while floor_pool > 0:
+        changed = False
+        for i in sorted(active, key=lambda i: counts[i]):
+            if floor_pool <= 0:
+                break
+            if budget[i] < min(counts[i], 4):
+                budget[i] += 1
+                floor_pool -= 1
+                changed = True
+        if not changed:
             break
     left = target - sum(budget)
-    if left > 0:
-        spare = [counts[i] - budget[i] for i in range(n)]
-        total_spare = sum(spare)
-        if total_spare > 0:
-            quot = [left * s // total_spare for s in spare]
-            rem = [left * s % total_spare for s in spare]
-            for i in range(n):
-                budget[i] += quot[i]
-            left = target - sum(budget)
-            for i in sorted(range(n), key=lambda i: rem[i], reverse=True):
-                if left <= 0:
-                    break
-                if budget[i] < counts[i]:
-                    budget[i] += 1
-                    left -= 1
+    # Water-fill the rest by weight, never assigning a part more than its own triangle count.
+    cand = [i for i in active if budget[i] < counts[i] and w[i] > 0]
+    while left > 0 and cand:
+        tw = sum(w[i] for i in cand)
+        if tw <= 0:
+            break
+        shares = [left * w[i] / tw for i in cand]
+        added = 0
+        for k, i in enumerate(cand):
+            room = counts[i] - budget[i]
+            add = min(room, int(shares[k]))
+            budget[i] += add
+            left -= add
+            added += add
+        cand = [i for i in cand if budget[i] < counts[i] and w[i] > 0]
+        if added == 0:
+            if not cand or left <= 0:
+                break
+            # Everything left has a share below one triangle: give one to the biggest remainder.
+            k = max(range(len(cand)), key=lambda j: shares[j] - int(shares[j])) if len(cand) == len(shares) else 0
+            i = cand[k]
+            budget[i] += 1
+            left -= 1
+            cand = [i for i in cand if budget[i] < counts[i] and w[i] > 0]
     return budget
 
 
@@ -627,12 +656,15 @@ def _qem_decimate(m, target):
         corner_pos.append(ids)
     P = np.array(P, float)
     tris = []  # [pa, pb, pc, mesh, (va, vb, vc)]
+    tri_area = []
     for mi, mesh in enumerate(m.meshes):
         ids = corner_pos[mi]
         for t in mesh.tris:
             p = [ids[t[0]], ids[t[1]], ids[t[2]]]
             if len(set(p)) == 3:
                 tris.append([p[0], p[1], p[2], mi, t])
+                pa, pb, pc = P[p[0]], P[p[1]], P[p[2]]
+                tri_area.append(0.5 * float(np.linalg.norm(np.cross(pb - pa, pc - pa))))
     if len(tris) <= target:
         return
     n = len(P)
@@ -729,11 +761,17 @@ def _qem_decimate(m, target):
         comp_of_node[i] = comp
     tri_comp = [comp_of_node[t[0]] for t in tris]
     comp_count = [0] * len(comp_of_root)
-    for comp in tri_comp:
+    comp_area = [0.0] * len(comp_of_root)
+    for ti, comp in enumerate(tri_comp):
         comp_count[comp] += 1
+        comp_area[comp] += tri_area[ti]
+    # Weight parts by surface area and triangle count together: a small, dense part (the toolgun's
+    # spool, screen and wiring) must not take as many triangles as the large body around it.
+    comp_weight = [(comp_area[i] * comp_count[i]) ** 0.5 if comp_count[i] > 0 else 0.0
+                   for i in range(len(comp_count))]
     # Reserve most of each part's fair share as a floor. A part whose edges cannot collapse further
     # leaves the rest of the budget to the other parts instead of blocking the total budget.
-    comp_shares = _split_budget(comp_count, target)
+    comp_shares = _split_budget(comp_count, target, comp_weight)
     comp_budget = [min(c, max(1, s * 3 // 4)) if c > 0 else 0 for c, s in zip(comp_count, comp_shares)]
     live_comp = list(comp_count)
 
@@ -870,7 +908,7 @@ def _qem_decimate(m, target):
             e1 = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2])
             e2 = (pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2])
             cr = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
-            if cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2] <= 1e-20:
+            if cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2] <= 1e-12:
                 continue
             seen.add(key)
             clean.append((a, b, c))

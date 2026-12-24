@@ -29,7 +29,7 @@ from .models import load_model
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
 from .props import VM_ARMS, VM_OPTS, read_prop_list
-from .viewmodels import LOW_DETAIL_MAX_TRIS, LOW_DETAIL_ROOT_LOD
+from .viewmodels import LOW_DETAIL_MAX_TRIS, LOW_DETAIL_ROOT_LOD, load_viewmodel_parts
 from .vpk import GameFS
 
 PVMD_MAGIC = b"PVMD"
@@ -131,8 +131,7 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
         skin = (flags >> 24) & 0xFF
         try:
             sk = Skeleton(fs, mdl)
-            weapon = load_model(fs, mdl, int(tier["max_tris"] * 0.7), skin, root_lod=tier["root_lod"])
-            arms = load_model(fs, VM_ARMS, int(tier["max_tris"] * 0.4), 0, root_lod=tier["root_lod"])
+            weapon, arms = load_viewmodel_parts(fs, mdl, VM_ARMS, tier["max_tris"], skin, tier["root_lod"])
         except (ValueError, struct.error, IndexError, KeyError) as e:
             log(f"  skip {label}: {e}")
             continue

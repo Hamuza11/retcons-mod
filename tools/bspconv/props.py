@@ -34,6 +34,7 @@ LOW_VEHICLE_ROOT_LOD = 1
 SHAPES = {"box": 0, "sphere": 1, "cylinder": 2, "hull": 3}
 SHAPE_AUTO = -1  # convex hulls from the model's .phy when it has one, else a box
 MODEL_HIDDEN = 0x100
+MODEL_CREATOR = 0x1000  # mapped to the toolgun's Creator mode (first one in the pack)
 HULL_MAX_PIECES = 16
 HULL_PIECE_POINTS = 20  # points per piece before building its planes
 HULL_SAMPLE_POINTS = 32  # contact sample points per model
@@ -69,6 +70,8 @@ def read_prop_list(path):
                     flags |= CATEGORIES.index(cat) << 16
                 elif opt == "hidden":
                     flags |= MODEL_HIDDEN
+                elif opt == "creator":
+                    flags |= MODEL_CREATOR
                 elif opt.startswith("break=") or opt.startswith("gib="):
                     # Breakables: break=GROUP shatters into the hidden gib=GROUP models (group index in flag bits 9-11)
                     group = opt.partition("=")[2]
@@ -180,8 +183,7 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
             elif vm and vm.get("vm"):
                 vm_tris = LOW_DETAIL_MAX_TRIS if vm_low else tier["max_tris"]
                 vm_root = LOW_DETAIL_ROOT_LOD if vm_low else tier["root_lod"]
-                m = load_viewmodel(fs, mdl_path, VM_ARMS, int(vm_tris * 0.7), skin,
-                                   arms_tris=int(vm_tris * 0.4), root_lod=vm_root)
+                m = load_viewmodel(fs, mdl_path, VM_ARMS, vm_tris, skin, root_lod=vm_root)
             elif vehicle:
                 m = load_model(fs, mdl_path, LOW_VEHICLE_MAX_TRIS, skin, root_lod=LOW_VEHICLE_ROOT_LOD)
             else:

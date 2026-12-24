@@ -142,6 +142,7 @@ typedef enum {
     TOOL_EMITTER,
     TOOL_FACEPOSER,
     TOOL_FINGERPOSER,
+    TOOL_CREATOR,
     TOOL_COUNT
 } Tool;
 
@@ -203,7 +204,7 @@ static const char *k_tool_names[TOOL_COUNT] = {"Remover",     "Colour",  "Balloo
                                                "Rope",        "Ball Socket", "Elastic", "No-Collide", "Weight",
                                                "Thruster",    "Hoverball", "Explosive", "Slider",  "Inflator",   "Deflator", "Camera",
                                                "Wheel",       "Winch",     "Hydraulic", "Lamp",    "Light",      "Button",   "Emitter",
-                                               "Face Poser",  "Finger Poser"};
+                                               "Face Poser",  "Finger Poser", "Creator"};
 // GMod-style tool descriptions: what it does, then what the trigger does
 static const char *k_tool_desc[TOOL_COUNT] = {
     "Removes props", "Changes the colour of props", "Ties balloons to props", "Copies and pastes props",
@@ -218,7 +219,7 @@ static const char *k_tool_desc[TOOL_COUNT] = {
     "Joins two points with a ram that pushes out (Use)", "Places a lamp that lights where it points (Use)",
     "Places a light in the colour you picked (Use)", "Places a button that switches a contraption",
     "Places an emitter of sparks, smoke or fire (Use)",
-    "Changes a ragdoll's expression", "Poses a ragdoll's fingers",
+    "Changes a ragdoll's expression", "Poses a ragdoll's fingers", "Spawns the prop mapped to Creator mode",
 };
 static const char *k_tool_help[TOOL_COUNT] = {
     "R: Remove an object", "R: Apply the selected colour", "R: Add a balloon", "R: Copy a prop / paste it",
@@ -234,6 +235,7 @@ static const char *k_tool_help[TOOL_COUNT] = {
     "R: Place a light (in the colour you picked)", "R: Pick the prop it switches, then the spot",
     "R: Place an emitter    L: Change effect",
     "R: Pose the face you aim at    L: Next face", "R: Pose the hand you aim at    L: Next pose",
+    "R: Spawn the prop    Sq in the spawn menu: Pick it",
 };
 // The tools panel, grouped like GMod's
 static const struct {
@@ -241,7 +243,7 @@ static const struct {
     Tool tools[8];
     int count;
 } k_tool_groups[] = {
-    {"Construction", {TOOL_BALLOON, TOOL_DUPLICATOR, TOOL_NOCOLLIDE, TOOL_REMOVER, TOOL_WEIGHT}, 5},
+    {"Construction", {TOOL_BALLOON, TOOL_DUPLICATOR, TOOL_NOCOLLIDE, TOOL_REMOVER, TOOL_WEIGHT, TOOL_CREATOR}, 6},
     {"Constraints", {TOOL_BALLSOCKET, TOOL_ELASTIC, TOOL_HYDRAULIC, TOOL_ROPE, TOOL_SLIDER, TOOL_WELD, TOOL_WINCH}, 7},
     {"Mechanics", {TOOL_BUTTON, TOOL_EMITTER, TOOL_EXPLOSIVE, TOOL_HOVERBALL, TOOL_THRUSTER, TOOL_WHEEL}, 6},
     {"Poser", {TOOL_FACEPOSER, TOOL_FINGERPOSER, TOOL_INFLATOR, TOOL_DEFLATOR}, 4},
@@ -406,6 +408,7 @@ static struct {
     char map_name[32];
     PropLib props;   // spawnable props + weapon models
     int props_loaded;
+    int creator_model; // prop mapped to the toolgun's Creator mode, or -1
     PropLib maplib;  // this map's static and physics prop models
     int maplib_loaded;
     unsigned int *sprop_ambient;
@@ -765,6 +768,12 @@ static const char *model_name(int model) {
     return model < G.props.num_models ? G.props.models[model].name : propx_name(model - G.props.num_models);
 }
 
+static int creator_prop_model(void) {
+    PpakModel tmp;
+    if (!G.props_loaded || G.creator_model < 0) return -1;
+    return model_info(G.creator_model, &tmp) ? G.creator_model : -1;
+}
+
 // Its spawn menu category: the core pack's, then the extras' own after them
 static int model_cat(int model) {
     if (model < G.props.num_models) return (int)((G.props.models[model].flags >> 16) & 0xFF);
@@ -862,8 +871,10 @@ static void load_shared(void) {
             for (int w = 0; w < WEAPON_COUNT; w++) G.vm_anim[w] = vmodel_find(k_weapon_vms[w]);
         }
         G.vm_last_weapon = -1;
+        G.creator_model = -1;
         for (int i = 0; i < G.props.num_models; i++) {
             const PpakModel *md = &G.props.models[i];
+            if ((md->flags & PPAK_CREATOR) && G.creator_model < 0) G.creator_model = i;
             for (int w = 0; w < WEAPON_COUNT; w++) {
                 if (k_weapon_models[w] && strcmp(md->name, k_weapon_models[w]) == 0) G.vm_model[w] = i;
                 if (k_weapon_vms[w] && strcmp(md->name, k_weapon_vms[w]) == 0) G.vm_c[w] = i;
@@ -2597,6 +2608,15 @@ static void toolgun_fire(void) {
             notify(msg, NOTE_HINT);
         }
         break;
+    case TOOL_CREATOR: {
+        int model = creator_prop_model();
+        if (model < 0) {
+            notify("Pick a prop in the spawn menu (Square)", NOTE_ERROR);
+            break;
+        }
+        spawn_from_menu(model);
+        break;
+    }
     case TOOL_FINGERPOSER: {
         float d = 0.0f;
         int h = a.rag >= 0 ? npc_ragdoll_nearest_hand(a.rag, a.point, &d) : -1;
@@ -4549,6 +4569,26 @@ static void qmenu_update(const InputState *in) {
             spawn_from_menu(items[G.grid_sel < n ? G.grid_sel : 0]);
             qmenu_close();
             return;
+        }
+        if ((in->pressed & PSP_CTRL_SQUARE) && n > 0) {
+            int pick = items[G.grid_sel < n ? G.grid_sel : 0];
+            PpakModel tmp;
+            if (pick >= 0 && pick < GRID_NPC && model_info(pick, &tmp)) {
+                play(G.snd.menu_select, 0.6f);
+                G.creator_model = pick;
+                G.tool = TOOL_CREATOR;
+                for (int r = 0; r < TOOL_COUNT; r++) {
+                    if (tool_at_row(r) == TOOL_CREATOR) G.tool_row = r;
+                }
+                G.stage = 0;
+                if (G.weapon != WEAPON_TOOLGUN) G.switch_time = 0.25f;
+                G.weapon = WEAPON_TOOLGUN;
+                G.wsel_time = 1.5f;
+                physgun_release(1);
+                qmenu_close();
+                toast("Creator mode: R spawns this prop");
+                return;
+            }
         }
     } else {
         if (in->pressed & PSP_CTRL_UP) G.tool_row = (G.tool_row + NUM_TOOL_ROWS - 1) % NUM_TOOL_ROWS;
@@ -9246,6 +9286,10 @@ static void draw_hud(float fps) {
         if (G.tool == TOOL_FACEPOSER || G.tool == TOOL_FINGERPOSER) {
             snprintf(pick, sizeof(pick), G.tool == TOOL_FACEPOSER ? "Expression: %s" : "Hand pose: %s",
                      G.tool == TOOL_FACEPOSER ? npc_face_name(g_face_sel) : npc_hand_name(g_hand_sel));
+            desc = pick;
+        } else if (G.tool == TOOL_CREATOR) {
+            int cm = creator_prop_model();
+            snprintf(pick, sizeof(pick), "Prop: %s", cm >= 0 ? model_name(cm) : "none (Square in menu)");
             desc = pick;
         }
         float w = 24 + fmaxf(fmaxf(ui_text_width(FONT_LARGE, k_tool_names[G.tool]), ui_text_width(FONT_SMALL, desc)),

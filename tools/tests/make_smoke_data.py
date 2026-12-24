@@ -260,7 +260,7 @@ def write_thumbs(out_dir, map_names, compress=True):
         f.write(b"".join(blob for _n, blob in recs))
 
 
-# --- Map (PMAP v6) ----------------------------------------------------------------------------------
+# --- Map (PMAP v7) ----------------------------------------------------------------------------------
 
 def make_map(tier_id):
     half, height = ROOM_HALF, ROOM_HEIGHT
@@ -366,6 +366,7 @@ def make_map(tier_id):
     w.add("NODE", b"".join(nodes), len(nodes))
     w.add("LEAF", leaves, 7)
     w.add("PVSZ", pvsz, 1)
+    w.add("PVSM", struct.pack("<I", 0), 1)  # one batch, bit 0
     w.add("BRSH", b"".join(struct.pack("<3I", *b) for b in brushes), len(brushes))
     w.add("BSID", b"".join(struct.pack("<I", s) for s in sides), len(sides))
     w.add("LBRS", leaf_brushes, len(brushes))

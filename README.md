@@ -1,6 +1,6 @@
 # Hamada's Mod
 
-A physics sandbox for the PSP. Current version: **1.18.0** (shown in the main menu's corner, set in
+A physics sandbox for the PSP. Current version: **1.19.0** (shown in the main menu's corner, set in
 `psp/src/version.h`). Hamada's Mod is a rebranded fork of [Retcon's Mod](https://github.com/retcon26/retcons-mod)
 by Retcon (it was PSP Sandbox before that).
 
@@ -41,7 +41,7 @@ contain it are for your own use. Don't share them.
 - **48 NPCs and 98 ragdolls**, including Team Fortress 2's nine mercenaries on both teams (also as player
   models), mingebags, and characters from Counter-Strike: Source and Half-Life: Source. On maps with a node graph
   NPCs find their way round walls, and the Face Poser and Finger Poser pose ragdolls' faces and hands.
-- **14 weapons and 26 tool gun tools**, health kits, suit batteries, ammo and chargers, blood and bullet holes, a
+- **14 weapons and 27 tool gun tools**, health kits, suit batteries, ammo and chargers, blood and bullet holes, a
   flashlight, an HEV suit, Lua addons and 4-player multiplayer with voice chat: ad-hoc, over Wi-Fi, or on a
   dedicated server.
 - **Gamemodes:** Prop Hunt, Zombie Survival and Deathmatch, written in Lua, and room for your own (see
@@ -56,6 +56,9 @@ contain it are for your own use. Don't share them.
   free their memory before the map loads, the HUD canvas grows only as needed, VRAM texture packing
   is exact, and brush checks use 16-bit stamps. Rebuild the sounds to get the new format; old 1.17.0
   sound packs still load.
+- **Creator mode and smaller low-detail maps (1.19.0):** the Tool Gun's Creator tool spawns the prop
+  mapped in the spawn menu. Low-detail view models share one 480-triangle limit, and low-detail and
+  Workshop maps are smaller through PMAP v7. Reconvert props and maps to get these.
 - **Drivable vehicles:** HL2's Jeep and Airboat, and seats to sit on your own contraptions (R switches all their
   thrusters and hoverballs). Spawn them from the Vehicles category; Use gets in and out.
 
@@ -154,6 +157,7 @@ Tool gun tools (the Tools list scrolls):
 | Group | Tool | What it does |
 |---|---|---|
 | Construction | Balloon | Ties up to 4 balloons that lift the prop. |
+| | Creator | Spawns the prop mapped to Creator mode (R). In the spawn menu, Square on a prop maps it and selects the Tool Gun in Creator mode; PHX Cube is mapped by default. |
 | | Duplicator | R on a prop copies it, R on the ground pastes the copy. |
 | | No-Collide | The prop passes through other props (it still hits the world). R again undoes it. |
 | | Remover | Deletes the prop, NPC or ragdoll you aim at. |
@@ -187,8 +191,9 @@ nearest lamps or lights that are on light the world, on top of your flashlight.
 ## Spawn menu
 
 - **Props:** 191 in 11 spawnlists (Construction, Junk, Furniture, Misc, Vehicles, Shapes, Street, Combine, Food,
-  Lab, Items), then about 3,000 extra props from 12 games, each game's in its own spawnlists. Up to 40 spawned props
-  per player, plus the map's own physics props.
+  Lab, Items), then about 3,000 extra props from 12 games, each game's in its own spawnlists. Square on a prop
+  maps it to the Tool Gun's Creator mode and selects that mode. Up to 40 spawned props per player, plus the
+  map's own physics props.
 - **Items:** HL2's Health Kit (+25 health), Health Vial (+10) and Suit Battery (+15 suit power): walk over one to
   take it, when you need it. **Ammo** too: Pistol Ammo (+20), .357 Ammo (+6), SMG Ammo (+45), Shotgun Shells (+20),
   AR2 Ammo (+20), Crossbow Bolts (+6), an RPG Round and a Grenade, each taken when that gun isn't full (not with
@@ -378,7 +383,8 @@ Source, the HL2 episodes, Team Fortress 2 and Half-Life: Source if you have them
 with their thumbnails when the addon has one. `--list` just shows what it found, `--all` converts them all again,
 and `--jobs N` does several at once (big Workshop maps take a lot of memory, so it does one at a time unless you
 say). A Workshop map named like one in `maps.txt` is left out. Very big ones may only fit a PSP in the `.low`
-file (gm_bigcity's is 10.3 MB), and if one doesn't fit even then, the converter and `--list` say "too big for a PSP"
+file (gm_bigcity's low file was 10.3 MB before the low-detail packing and visibility changes; reconvert maps
+that were built by an older converter), and if one doesn't fit even then, the converter and `--list` say "too big for a PSP"
 (a `.low` file over about 14.5 MB), and the game says so if you try to load it. The game holds 224 props at a
 time, so a map with more physics props than that (Prop Hunt maps often have hundreds) gets the first 224. To play
 one together, everyone needs it converted.
@@ -634,9 +640,11 @@ game data. If a version changes the converter so that older data stops working, 
   the map's per-area ambient light plus the sun, with a shadow test toward the sun.
 - **Textures:** VTF base textures are cut to 128px, reduced to 256-colour paletted (T8), swizzled, and given
   mip levels. On the PSP the most-used ones are copied into the free ~1.2 MB of VRAM at load.
-- **Visibility:** batches of triangles per 1024-unit cell and material, plus static props, each get a bitset of
-  what every BSP cluster can see. The rows are run-length coded and a row shared by several clusters is stored
-  once; the game unpacks one when you move into another cluster. (gm_bigcity's table went from 7.8 MB to 2.7.)
+- **Visibility:** batches of triangles per cell and material (1024 units high detail, 2048 units low detail), plus
+  static props, each get a bitset of what every BSP cluster can see. The rows are run-length coded and a row
+  shared by several clusters is stored once; the game unpacks one when you move into another cluster. Every map
+  drops duplicate quantized vertices and triangles that collapse, and PMAP v7 stores PVS bits in spatial order
+  (`PVSM`) so the coded rows compress better. (gm_bigcity's table went from 7.8 MB to 2.7 before `PVSM`.)
 - **Collision:** map brushes (with bevels), displacement triangles as prism brushes, static brush entities, and
   the convex pieces of solid static props (so a door frame leaves its doorway open). A displacement prism keeps
   its bounding box in place of its six axis bevel planes, which the game makes as it traces: terrain maps had
@@ -686,9 +694,9 @@ The latest three. Every version, with dates, what's in each and which ones can p
 
 | Version | Changes |
 |---|---|
+| 1.19.0 | Creator mode on the Tool Gun, shared low-detail view-model budget, smaller low-detail maps (PMAP v7) |
 | 1.18.0 | LZMA-packed data (RPKX), in-place upgrades with `packdata`, `fitdata` for a playable folder under 128 MB, Ubuntu release scripts, low-detail `.low` files for the PSP-1000, faster loading and ragdolls |
 | 1.17.0 | Smaller data on the Memory Stick: zlib-packed files (RPKZ), in-place compaction with `packdata`, storage report; reads old data too |
-| 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
 
 ## Roadmap
 

@@ -50,11 +50,37 @@ def _apply(mat, v):
     return (v[0], v[1], n[0] / ln, n[1] / ln, n[2] / ln, p[0], p[1], p[2])
 
 
+def viewmodel_weapon_budget(max_tris):
+    """The weapon takes at most 60% of a shared first-person budget; the arms get the rest."""
+    return max_tris * 3 // 5
+
+
+def load_viewmodel_parts(fs, mdl_path, arms_path, max_tris, skin=0, root_lod=0):
+    """Loads the weapon and arms under one shared triangle budget (weapon first, then arms with what
+    is left). Strict decimation keeps the two together at or under max_tris."""
+    weapon = load_model(fs, mdl_path, viewmodel_weapon_budget(max_tris), skin, root_lod=root_lod, strict=True)
+    if weapon is None:
+        return None, None
+    arms = None
+    remaining = max_tris - weapon.tris
+    if arms_path and remaining > 0:
+        arms = load_model(fs, arms_path, remaining, 0, root_lod=root_lod, strict=True)
+    return weapon, arms
+
+
 def load_viewmodel(fs, mdl_path, arms_path, max_tris, skin=0, arms_tris=None, root_lod=0):
     """The weapon (and arms, if given) posed at its idle frame. None if the model can't be read."""
-    weapon = load_model(fs, mdl_path, max_tris, skin, root_lod=root_lod)
-    if weapon is None:
-        return None
+    if arms_tris is None:
+        weapon, arms_model = load_viewmodel_parts(fs, mdl_path, arms_path, max_tris, skin, root_lod)
+        if weapon is None:
+            return None
+    else:
+        weapon = load_model(fs, mdl_path, max_tris, skin, root_lod=root_lod, strict=True)
+        if weapon is None:
+            return None
+        arms_model = None
+        if arms_path and arms_tris > 0:
+            arms_model = load_model(fs, arms_path, arms_tris, 0, root_lod=root_lod, strict=True)
     sk = Skeleton(fs, mdl_path)
     found = _idle(sk)
     pose = sk.local_pose(found[0], found[1], 0.0) if found else [(b.pos, b.quat) for b in sk.bones]
@@ -71,7 +97,7 @@ def load_viewmodel(fs, mdl_path, arms_path, max_tris, skin=0, arms_tris=None, ro
         out.meshes.append(nm)
 
     if arms_path:
-        arms = load_model(fs, arms_path, arms_tris or max_tris, 0, root_lod=root_lod)
+        arms = arms_model
         if arms is not None:
             af = StudioFile(fs, arms_path)
             by_name = {b.name: i for i, b in enumerate(sk.bones)}

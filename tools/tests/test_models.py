@@ -630,9 +630,85 @@ def test_low_detail_viewmodel_and_vehicle():
               "a vehicle part stayed in its own place")
 
 
+def test_shared_viewmodel_budget():
+    from bspconv import viewmodels
+
+    check(viewmodels.viewmodel_weapon_budget(480) == 288, "weapon takes 60% of the shared budget")
+    check(viewmodels.viewmodel_weapon_budget(480) + (480 - viewmodels.viewmodel_weapon_budget(480)) == 480,
+          "the weapon and arms share one 480-triangle limit")
+
+    fs = MemoryFS()
+    # A large weapon and arms: strict decimation must stop the pair at 480, not 60% + 40%.
+    weapon = add_fixture(fs, "vm_weapon_big",
+                         [part("w", [box_mesh("weapon/body", (0, 0, 0, 1.2, 0.2, 0.2), 8, [8])])], version=44)
+    arms = add_fixture(fs, "vm_arms",
+                       [part("a", [box_mesh("arms/sleeve", (0, -0.1, -0.1, 0.4, 0.3, 0.2), 4, [4])])], version=44)
+    w, a = viewmodels.load_viewmodel_parts(fs, weapon, arms, 480)
+    check(w is not None and a is not None, "weapon and arms both load")
+    check(w.tris + a.tris <= 480, f"shared view-model pair {w.tris + a.tris} exceeds 480")
+    validate_model(w, budget=viewmodels.viewmodel_weapon_budget(480))
+    validate_model(a, budget=480 - w.tris)
+
+    # A small weapon leaves its unused budget to the arms instead of capping them at 40%.
+    small_weapon = add_fixture(fs, "vm_weapon_small",
+                               [part("w", [box_mesh("weapon/body", (0, 0, 0, 1.2, 0.2, 0.2), 2, [2])])], version=44)
+    big_arms = add_fixture(fs, "vm_arms_big",
+                           [part("a", [box_mesh("arms/sleeve", (0, -0.1, -0.1, 0.4, 0.3, 0.2), 8, [8])])], version=44)
+    w, a = viewmodels.load_viewmodel_parts(fs, small_weapon, big_arms, 480)
+    check(w is not None and a is not None, "small weapon and big arms both load")
+    check(w.tris + a.tris <= 480, "small weapon + arms stay within the shared limit")
+    check(a.tris > 300, "arms use the weapon's leftover shared budget")
+
+
+def test_creator_flag_and_toolgun_budget():
+    from bspconv import props
+
+    prop_list = props.read_prop_list(os.path.join(TOOLS, "props.txt"))
+    creators = [(mdl, label) for mdl, label, _shape, flags in prop_list if flags & props.MODEL_CREATOR]
+    check(creators and creators[0][0].endswith("cube1x1x1.mdl"), "props.txt maps a Creator prop")
+    check(props.MODEL_CREATOR == 0x1000 and (props.MODEL_CREATOR & 0xFFF) == 0,
+          "creator flag uses a free PPAK model flag bit")
+
+    # A toolgun-like model: a large body plus a small, very dense spool. The spool has as many
+    # triangles as the body, but it must get a small share of the 288-triangle weapon budget.
+    def grid_patch(material, x0, y0, x1, y1, z, amp, n=12):
+        verts, rows = [], []
+        for j in range(n + 1):
+            row = []
+            for i in range(n + 1):
+                row.append(len(verts))
+                px, py = x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * j / n
+                pz = z + amp * math.cos((px - x0) * 8.0) * math.cos((py - y0) * 8.0)
+                verts.append((px, py, pz, i / n, j / n, 0.0, 0.0, 1.0, 0))
+            rows.append(row)
+        tris = []
+        for j in range(n):
+            for i in range(n):
+                a, b = rows[j][i], rows[j][i + 1]
+                c, d = rows[j + 1][i], rows[j + 1][i + 1]
+                tris += [(a, c, b), (b, c, d)]
+        return {"material": material, "verts": verts, "lods": [tris]}
+
+    fs = MemoryFS()
+    meshes = [
+        grid_patch("toolgun/body", -0.5, -0.125, 0.5, 0.125, 0.0, 0.012),
+        grid_patch("toolgun/spool", 0.05, 0.05, 0.15, 0.15, 0.3, 0.003),
+    ]
+    path = add_fixture(fs, "toolgun", [part("toolgun", meshes)], version=44)
+    budget = 288
+    m = models.load_model(fs, path, budget, root_lod=1)
+    total = validate_model(m, budget=budget)
+    tris = {mesh.material: len(mesh.tris) for mesh in m.meshes}
+    check(tris.get("toolgun/body", 0) >= 200, f"toolgun body starved: {tris}")
+    check(tris.get("toolgun/spool", 999) <= 60, f"toolgun spool took too many triangles: {tris}")
+    check(total <= budget and total > 0, "toolgun stays within its budget")
+
+
 def main():
     tests = [
         test_weapon_viewmodel,
+        test_shared_viewmodel_budget,
+        test_creator_flag_and_toolgun_budget,
         test_hl2_prop_embedded_lods,
         test_portal2_prop_v49,
         test_ragdoll_fixups,

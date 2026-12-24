@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 
-from bspconv import materials, pspimage, sounds, vtf  # noqa: E402
+from bspconv import convert, materials, pmap, pspimage, sounds, vtf  # noqa: E402
 
 
 def check(cond, msg):
@@ -189,6 +189,63 @@ def test_vmt_paths_and_patches():
     check(mat.tint is not None and abs(mat.tint[1] - 0.5) < 1e-6, "replace applies $color2")
 
 
+def test_map_pvs_spatial_order_and_vertex_dedup():
+    check(pmap.PMAP_VERSION == 7, "pmap version 7 carries the PVSM section")
+    check(convert.TIERS["low"]["cell"] >= 2048.0, "low-detail maps batch in larger cells")
+
+    # A grid of cells x 3 materials, appended in material order. Spatial PVS mapping must group
+    # each cell's materials together and produce smaller coded rows.
+    size = 8
+    cells = [(x, y, 0) for y in range(size) for x in range(size)]
+    batches = []
+    for mat in range(3):
+        for cell in cells:
+            b = convert.Batch(mat)
+            b.cell = cell
+            batches.append(b)
+    pvs_bit = convert.spatial_pvs_map(batches)
+    check(sorted(pvs_bit) == list(range(len(batches))), "PVSM is a permutation of batch bits")
+    corner_bits = sorted(pvs_bit[mat * len(cells)] for mat in range(3))
+    check(corner_bits == [0, 1, 2], "a cell's batches share neighbouring PVS bits")
+
+    row_words = (len(batches) + 31) // 32
+    row_bytes = row_words * 4
+    identity = list(range(len(batches)))
+
+    def coded(bits):
+        data = bytearray()
+        for c in range(len(cells)):
+            row = [0] * row_words
+            cx, cy = c % size, c // size
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    x, y = (cx + dx) % size, (cy + dy) % size
+                    cell_i = y * size + x
+                    for mat in range(3):
+                        bit = bits[mat * len(cells) + cell_i]
+                        row[bit >> 5] |= 1 << (bit & 31)
+            data.extend(struct.pack(f"<{row_words}I", *row))
+        return convert.code_rows(bytes(data), row_bytes, len(cells))
+
+    check(len(coded(pvs_bit)) < len(coded(identity)), "spatial PVS bits compress smaller under RLE")
+    check(pvs_bit != identity, "PVSM differs from material-order bits")
+
+    # Quantized duplicate vertices collapse to one, and a triangle that collapses is dropped.
+    b = convert.Batch(0)
+    b.mins, b.maxs = [0.0, 0.0, 0.0], [1.0, 1.0, 0.0]
+    b.verts = [
+        (0.0, 0.0, 0xFFFFFFFF, 0.0, 0.0, 0.0, ()),
+        (0.0, 0.0, 0xFFFFFFFF, 0.0001, 0.0, 0.0, ()),  # same after 1/16 snapping
+        (0.0, 0.0, 0xFFFFFFFF, 1.0, 0.0, 0.0, ()),
+        (0.0, 0.0, 0xFFFFFFFF, 0.0, 1.0, 0.0, ()),
+    ]
+    b.indices = [0, 1, 2, 0, 2, 3]  # the first triangle becomes degenerate
+    _rec, vb, ib, _styles = convert.pack_batch(b, 0, 0, 0)
+    check(len(vb) // 16 == 3, "duplicate quantized vertices are merged")
+    idx = struct.unpack(f"<{len(ib) // 2}H", ib)
+    check(len(idx) == 3 and len(set(idx)) == 3, "collapsed triangle is dropped")
+
+
 def main():
     tests = [
         test_alpha_palette_cleanup,
@@ -196,6 +253,7 @@ def main():
         test_vtf_float_formats,
         test_wav_bit_depths,
         test_vmt_paths_and_patches,
+        test_map_pvs_spatial_order_and_vertex_dedup,
     ]
     for test in tests:
         test()

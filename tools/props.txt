@@ -3,8 +3,9 @@
 #   cat=Name                    spawn menu category (use _ for spaces)
 #   hidden                      packed but not in the spawn menu (weapon models)
 #   skin=N                      use the model's Nth skin
+#   creator                     map this prop to the toolgun's Creator mode
 # Run: tools/bspconv.sh props   (models not found in your GMod install are skipped)
-models/hunter/blocks/cube1x1x1.mdl                | PHX Cube         | cat=Construction
+models/hunter/blocks/cube1x1x1.mdl                | PHX Cube         | cat=Construction creator
 models/hunter/plates/plate1x2.mdl                 | PHX Plate 1x2    | cat=Construction
 models/hunter/plates/plate2x2.mdl                 | PHX Plate 2x2    | cat=Construction
 models/props_c17/concrete_barrier001a.mdl         | Barrier          | cat=Construction

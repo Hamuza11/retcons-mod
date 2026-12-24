@@ -16,6 +16,7 @@
 #define PPAK_SHAPE_CYLINDER 2 // along model Z
 #define PPAK_SHAPE_HULL 3     // convex pieces from the model's .phy ("HULL" section)
 #define PPAK_HIDDEN 0x100     // not in the spawn menu (weapon models)
+#define PPAK_CREATOR 0x1000   // mapped to the toolgun's Creator mode (first one wins)
 // Breakable: shatters into the hidden models named _gib<group> (flag bits 9-11 = group, 0 = solid)
 #define PPAK_BREAK_SHIFT 9
 #define PPAK_BREAK_MASK (7u << PPAK_BREAK_SHIFT)
@@ -29,7 +30,7 @@ typedef struct {
     float mass;             // kg, from the model's .phy
     uint32_t first_mesh, num_meshes;
     uint32_t tris;
-    uint32_t flags;   // PPAK_SHAPE_* | PPAK_HIDDEN
+    uint32_t flags;   // PPAK_SHAPE_* | PPAK_HIDDEN | PPAK_CREATOR
     uint32_t surface; // SURF_*
 } PpakModel;
 

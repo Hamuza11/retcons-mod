@@ -9,6 +9,7 @@ another protocol don't show up in Join Game or Online Servers.
 
 | Version | Date | Plays with | In short |
 |---|---|---|---|
+| [1.19.0](#1190) | 2026-12-24 | 1.12.0 – 1.19.0 | Tool Gun Creator mode, shared low-detail view-model budget, smaller low-detail maps (PMAP v7) |
 | [1.18.0](#1180) | 2026-12-23 | 1.12.0 – 1.18.0 | LZMA-packed data (RPKX), in-place upgrades, and `fitdata` for a playable folder under 128 MB |
 | [1.17.0](#1170) | 2026-12-23 | 1.12.0 – 1.17.0 | Smaller data on the Memory Stick: zlib-packed files, in-place compaction, storage report |
 | [1.16.0](#1160) | 2026-12-08 | 1.12.0 – 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
@@ -43,6 +44,29 @@ another protocol don't show up in Join Game or Online Servers.
 | [1.1.0](#110) | before 2026-10-11 | not recorded | Camera tool |
 | [1.0.1](#101) | before 2026-10-11 | not recorded | Ragdoll crash fixes |
 | [1.0.0](#100) | before 2026-10-11 | not recorded | Version label, new options, more ragdolls |
+
+## 1.19.0
+
+- **Shared view-model budget and toolgun shape:** low-detail first-person weapons and arms now share one
+  480-triangle limit (weapon up to 60%, arms get what is left) with strict decimation, so they no longer
+  reach 528 triangles. Low-detail QEM weights disconnected parts by surface area times triangle count and
+  caps the small-part floor pool, so tiny dense pieces (the toolgun's spool, screen and wiring) cannot take
+  the budget from its main body. Rebuild props and first-person models to get these.
+- **Creator tool and prop mapping:** the Tool Gun's Construction group has a Creator tool (R spawns the
+  mapped prop). In the spawn menu, Square on a prop maps it to Creator mode and selects the Tool Gun.
+  `tools/props.txt` takes `creator` on a prop line as its default mapping; PHX Cube is mapped by default.
+  Rebuild props to get the mapping.
+- **Smaller low-detail and Workshop maps:** low-detail maps use 2048-unit cells. Every map now drops
+  duplicate quantized vertices and triangles that collapse per batch. PMAP v7 adds a required `PVSM` mapping
+  so PVS bits are stored spatially while batches keep texture draw order. The Workshop converter resolves a
+  map's content folders once for both detail levels. Reconvert maps to get PMAP v7; older v5/v6 maps still load.
+- **Compatibility:** game data version is now 4 (PMAP v7), so 1.19.0 releases tell PSPs with older data to
+  update their data on the PC. 1.19.0 reads old PMAP v5/v6 maps and raw, `RPKZ` and `RPKX` data. Keep a copy
+  of old data if you may go back to a pre-1.19.0 engine: older engines cannot read PMAP v7 maps.
+- **Self-test:** `test_converter.py` now also checks PVS spatial ordering, vertex dedup and collapsed-triangle
+  removal; `test_models.py` checks the shared view-model budget, the toolgun part weighting and the Creator
+  prop flag.
+- Network protocol remains 15; 1.19.0 plays with 1.12.0–1.18.0.
 
 ## 1.18.0
 

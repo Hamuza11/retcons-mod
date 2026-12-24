@@ -1,4 +1,4 @@
-# Storage: compressed game data and the 128 MB fitter (1.18.0)
+# Storage: compressed game data and the 128 MB fitter (1.19.0)
 
 Hamada's Mod keeps game data compressed on the Memory Stick. From 1.18.0 the converter packs data
 with LZMA (`RPKX`), which is much smaller than the zlib containers (`RPKZ`) of 1.17.0. The engine
@@ -122,8 +122,10 @@ safe to run more than once: a second run reports `0% less`, changes no file and 
 `0 file(s)/blob(s) compressed`. Whole files, extra-prop blobs, icons and thumbnails are all
 upgraded. Converter output is already packed, so `packdata` is only needed for old data. Keep a copy
 of old data if you may run a pre-1.18.0 engine: older engines cannot read `RPKX`, while 1.18.0 reads
-raw, `RPKZ` and `RPKX`. The game data version is now 3 (`GAME_DATA_VERSION` in `psp/src/version.h`),
-so 1.18.0 releases tell PSPs with older data to update their data on the PC.
+raw, `RPKZ` and `RPKX`. The game data version is now 4 (`GAME_DATA_VERSION` in `psp/src/version.h`),
+so 1.19.0 releases tell PSPs with older data to update their data on the PC. Data version 4 adds PMAP v7
+maps with spatially ordered visibility bits (`PVSM`); reconvert maps with the current converter. Older
+v5/v6 maps still load, but engines before 1.19.0 cannot read v7 maps.
 
 `storage` lists groups of data and shows, for each group, the bytes on the card, the uncompressed
 size and the percentage saved. Each `packdata` row shows the size on the card before and after that

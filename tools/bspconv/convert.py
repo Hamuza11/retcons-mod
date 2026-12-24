@@ -26,7 +26,7 @@ TIERS = {
     "high": {"id": 1, "tex": 128, "grid_min": 128.0, "grid_max": 512.0, "light_error": 14.0, "disp_power": 3,
              "cell": 1024.0, "fog_end": 6000.0, "sky": 256},
     "low": {"id": 0, "tex": 64, "grid_min": 256.0, "grid_max": 1024.0, "light_error": 32.0, "disp_power": 2,
-            "cell": 1024.0, "fog_end": 4000.0, "sky": 64},
+            "cell": 2048.0, "fog_end": 4000.0, "sky": 64},
 }
 
 # Half-Life: Source keeps the original game's textures: 8-bit, nearly all 256 or smaller, so they fit the
@@ -59,6 +59,7 @@ def _parse_vec(s, default=(0.0, 0.0, 0.0)):
 class Batch:
     def __init__(self, mat):
         self.mat = mat
+        self.cell = None  # (cell x, cell y, cell z), used to order PVS bits spatially
         self.verts = []
         self.vmap = {}
         self.indices = []
@@ -94,6 +95,77 @@ def code_rows(data, row_bytes, count):
                     i += 1
         struct.pack_into("<I", head, 4 * c, ofs)
     return bytes(head + body)
+
+
+def spatial_pvs_map(batches):
+    """Maps batch index -> PVS bit position, ordered by cell Morton code then material.
+
+    Batches stay in texture order for drawing, but visibility bits are stored in spatial order so
+    nearby cells sit in the same words and coded rows compress with long runs."""
+    def coord(v):
+        return min(65535, max(0, int(v) + 32768))
+
+    def morton(cell):
+        x, y, z = (coord(c) for c in (cell or (0, 0, 0)))
+        code = 0
+        for bit in range(16):
+            code |= ((x >> bit) & 1) << (3 * bit)
+            code |= ((y >> bit) & 1) << (3 * bit + 1)
+            code |= ((z >> bit) & 1) << (3 * bit + 2)
+        return code
+
+    order = sorted(range(len(batches)), key=lambda i: (morton(getattr(batches[i], "cell", None)), batches[i].mat))
+    pvs_bit = [0] * len(batches)
+    for pos, bi in enumerate(order):
+        pvs_bit[bi] = pos
+    return pvs_bit
+
+
+def pack_batch(b, flags, first_vertex, first_index):
+    """Packs one batch as 16-byte vertices (16-bit UV, colour and position), indices and style records.
+
+    Quantized duplicate vertices collapse to one; triangles that become degenerate are dropped.
+    Returns (record_struct, vertex_bytes, index_bytes, style_records) where a style record is
+    (local_vertex, colour, style, dr, dg, db). """
+    extent = max(b.maxs[k] - b.mins[k] for k in range(3))
+    step = 1.0 / 16.0
+    while extent / step > 32000:
+        step *= 2.0
+    org = [math.floor(b.mins[k] / step) * step for k in range(3)]
+    us = [v[0] for v in b.verts]
+    vs = [v[1] for v in b.verts]
+    umin, vmin = math.floor(min(us)), math.floor(min(vs))
+    urange = max(max(us) - umin, 1e-3)
+    vrange = max(max(vs) - vmin, 1e-3)
+    local = {}
+    vert_bytes = bytearray()
+    remap = [0] * len(b.verts)
+    styles_out = []
+    for vi, (u, v, col, x, y, z, styles) in enumerate(b.verts):
+        qu = min(65535, max(0, int(round((u - umin) / urange * 32768.0))))
+        qv = min(65535, max(0, int(round((v - vmin) / vrange * 32768.0))))
+        qx = int(round((x - org[0]) / step))
+        qy = int(round((y - org[1]) / step))
+        qz = int(round((z - org[2]) / step))
+        key = (qu, qv, col, qx, qy, qz, styles)
+        li = local.get(key)
+        if li is None:
+            li = len(local)
+            local[key] = li
+            vert_bytes.extend(struct.pack("<2HI3hh", qu, qv, col, qx, qy, qz, 0))
+            for style, dr, dg, db in styles:
+                styles_out.append((li, col, style, dr, dg, db))
+        remap[vi] = li
+    idx = []
+    src = b.indices
+    for k in range(0, len(src) - 2, 3):
+        a, c, d = remap[src[k]], remap[src[k + 1]], remap[src[k + 2]]
+        if a == c or c == d or a == d:
+            continue
+        idx.extend((a, c, d))
+    rec = struct.pack("<3I2H6f3f2f2f3I", first_vertex, first_index, len(idx), b.mat, flags,
+                      *b.mins, *b.maxs, *org, umin, vmin, urange, vrange, int(step * 65536), 0, 0)
+    return rec, bytes(vert_bytes), struct.pack(f"<{len(idx)}H", *idx), styles_out
 
 
 def content_dirs_for(bsp_path):
@@ -254,6 +326,7 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
                             # Batch full: retire it under a unique key and start a fresh one.
                             batches[key + (len(batches),)] = b
                         b = Batch(mi)
+                        b.cell = key[1:4]
                         batches[key] = b
                 for li in tri:
                     vk = (fi, model_idx, li)
@@ -365,40 +438,18 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
     lstyle_records = []  # (vertex index, base colour, style, dr, dg, db)
 
     def emit_batch(b):
-        """Packs one batch as 16-byte vertices (16-bit UV and position) plus its decode parameters.
-
-        Positions snap to a 1/16-unit grid shared by every batch, so neighbours stay crack-free;
-        a batch too big for 16 bits at that grid uses a coarser power-of-two step.
-        UVs are stored relative to the batch's own range, which the GE expands with TexScale/Offset.
-        """
+        """Packs one batch using the converter's shared vertex dedup and triangle cleanup."""
         nonlocal nverts, nidx
-        extent = max(b.maxs[k] - b.mins[k] for k in range(3))
-        step = 1.0 / 16.0
-        while extent / step > 32000:
-            step *= 2.0
-        org = [math.floor(b.mins[k] / step) * step for k in range(3)]
-        us = [v[0] for v in b.verts]
-        vs = [v[1] for v in b.verts]
-        umin, vmin = math.floor(min(us)), math.floor(min(vs))
-        urange = max(max(us) - umin, 1e-3)
-        vrange = max(max(vs) - vmin, 1e-3)
-        rec = struct.pack("<3I2H6f3f2f2f3I", nverts, nidx, len(b.indices), b.mat, mat_flags[b.mat], *b.mins, *b.maxs,
-                          *org, umin, vmin, urange, vrange, int(step * 65536), 0, 0)
-        for u, v, col, x, y, z, styles in b.verts:
-            for style, dr, dg, db in styles:
-                # vert_data holds every vertex written so far, 16 bytes each: this one's global index
-                lstyle_records.append((len(vert_data) // 16, col, style, dr, dg, db))
-            qu = min(65535, max(0, int(round((u - umin) / urange * 32768.0))))
-            qv = min(65535, max(0, int(round((v - vmin) / vrange * 32768.0))))
-            qx = int(round((x - org[0]) / step))
-            qy = int(round((y - org[1]) / step))
-            qz = int(round((z - org[2]) / step))
-            vert_data.extend(struct.pack("<2HI3hh", qu, qv, col, qx, qy, qz, 0))
-        idx_data.extend(struct.pack(f"<{len(b.indices)}H", *b.indices))
-        nverts += len(b.verts)
-        nidx += len(b.indices)
+        rec, vb, ib, sr = pack_batch(b, mat_flags[b.mat], nverts, nidx)
+        for li, col, style, dr, dg, db in sr:
+            lstyle_records.append((nverts + li, col, style, dr, dg, db))
+        vert_data.extend(vb)
+        idx_data.extend(ib)
+        nverts += len(vb) // 16
+        nidx += len(ib) // 2
         return rec
 
+    pvs_bit = spatial_pvs_map(blist)
     for b in blist:
         batch_data += emit_batch(b)
 
@@ -468,7 +519,8 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
             for bi in cluster_batches.get(vc, ()):
                 if bi not in seen:
                     seen.add(bi)
-                    row[bi >> 5] |= 1 << (bi & 31)
+                    bit = pvs_bit[bi]
+                    row[bit >> 5] |= 1 << (bit & 31)
                     count += 1
         vis_counts.append(count)
         pvs_data += struct.pack(f"<{row_words}I", *row)
@@ -697,6 +749,7 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
     w.add("NODE", node_data, len(bsp.nodes))
     w.add("LEAF", leaf_data, len(bsp.leafs))
     w.add("PVSZ", code_rows(pvs_data, row_words * 4, num_clusters), num_clusters)
+    w.add("PVSM", struct.pack(f"<{len(blist)}I", *pvs_bit) if pvs_bit else b"", len(blist))
     w.add("BRSH", brush_data, len(cd.brushes))
     w.add("BSID", side_data, len(cd.sides))
     w.add("LBRS", leafbrush_data, len(leafbrush_list))

@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define PMAP_MAGIC "PMAP"
-#define PMAP_VERSION 6        // 6: compressed visibility ("PVSZ", "SPVZ") and box-bevel brushes
+#define PMAP_VERSION 7        // 7: spatial visibility bit order ("PVSM" required); 6: PVSZ/SPVZ, box-bevels
 #define PMAP_VERSION_OLDEST 5 // v5 maps (raw "PVS " / "SPVS", every bevel a plane) still load
 #define PMAP_MAX_TEX_LEVELS 5
 
@@ -116,6 +116,9 @@ typedef struct {
 // a uint32 offset per cluster (from the section's start) to its row's code, and clusters that see the same
 // share one. A code is bytes: 0x00 n = n zero bytes, 0xFF n = n 0xFF bytes, any other byte as it is.
 // "SPVZ" (v6, instead of "SPVS") codes the static props' rows the same way.
+// "PVSM" (v7): count = batches; uint32 pvs_bit[batch] maps each batch's index to its bit position in
+// every PVSZ/PVS row. Bits are in cell Morton order so rows compress better. Required on v7 maps;
+// absent on older maps, where batch i uses bit i.
 
 // "BRSH": convex collision brushes; a point is inside when it's behind every side plane
 // num_sides with PMAP_BRUSH_BOXBEVELS (v6): its real sides, then 6 floats in "BSID" (the brush's mins and
