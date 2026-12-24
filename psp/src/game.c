@@ -6055,7 +6055,7 @@ static void client_apply_players(const PkPlayers *pk) {
     if (!pk->players[0].active) {
         // Nobody plays on the host: a dedicated server. And the game's maker, on one by name
         achieve_unlock(ACH_ONLINE);
-        if (strcasecmp(net_nickname(), "Hamada") == 0) achieve_unlock(ACH_REAL_HAMADA);
+        if (strcasecmp(net_nickname(), "Hamuza11") == 0) achieve_unlock(ACH_REAL_HAMUZA11);
     }
     for (int s = 0; s < NET_MAX_PLAYERS; s++) {
         const NetPlayer *np = &pk->players[s];

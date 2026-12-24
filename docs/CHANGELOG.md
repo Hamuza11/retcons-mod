@@ -47,6 +47,9 @@ another protocol don't show up in Join Game or Online Servers.
 
 ## 1.19.0
 
+- **New logo and author credit:** the menu logo is now a green rounded square with a white lowercase h,
+  in the style of Garry's Mod's badge. The PSP icon uses the same badge. Author credits now read
+  Hamuza11 on the boot screen, the XMB background, the credits and the "real Hamuza11" achievement.
 - **Shared view-model budget and toolgun shape:** low-detail first-person weapons and arms now share one
   480-triangle limit (weapon up to 60%, arms get what is left) with strict decimation, so they no longer
   reach 528 triangles. Low-detail QEM weights disconnected parts by surface area times triangle count and

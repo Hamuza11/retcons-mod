@@ -1,64 +1,85 @@
 """Hamada's Mod logo for the menus (ui.pak's "logo" image), drawn here so the game carries no
-other game's branding: an orange badge with an H, and the name beside it. 256x64, transparent.
+other game's branding: a green rounded square with a white lowercase h, in the style of Garry's
+Mod's square badge. 64x64, transparent.
+
+The letter is drawn from shapes, so the logo does not depend on a desktop font being installed.
 
     python3 -m bspconv.brand logo.png     (writes a preview)
 """
 
 import sys
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 
-_FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-          "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
-          "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
-ORANGE_TOP = (250, 150, 50)
-ORANGE_BOTTOM = (214, 92, 24)
-OUTLINE = (60, 30, 10)
+GREEN_TOP = (142, 210, 66)
+GREEN_BOTTOM = (76, 154, 34)
+OUTLINE = (34, 86, 18)
 
 
-def _font(size):
-    for path in _FONTS:
-        try:
-            return ImageFont.truetype(path, size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
+def _draw_h(layer, s, fill):
+    """A bold geometric lowercase h, centred on an s x s layer."""
+    d = ImageDraw.Draw(layer)
+    stroke = max(1, int(round(s * 0.105)))
+    xl, xr = s * 0.315, s * 0.685
+    top, bottom = s * 0.245, s * 0.755
+    shoulder = s * 0.475
+    cap = stroke / 2.0
+
+    def line(points):
+        d.line(points, fill=fill, width=stroke, joint="curve")
+        for x, y in (points[0], points[-1]):
+            d.ellipse([x - cap, y - cap, x + cap, y + cap], fill=fill)
+
+    # Left stem, right stem, and the arch joining them.
+    line([(xl, top), (xl, bottom)])
+    line([(xr, shoulder), (xr, bottom)])
+    p0, p1, p2, p3 = (xl, shoulder), (xl, s * 0.33), (xr, s * 0.33), (xr, shoulder)
+    arch = []
+    for i in range(25):
+        t = i / 24.0
+        u = 1.0 - t
+        arch.append((u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
+                     u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]))
+    line(arch)
 
 
-def draw_logo(width=256, height=64):
+def draw_logo(width=64, height=64):
     k = 4  # drawn big, then scaled down for smooth edges
     W, H = width * k, height * k
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
 
-    # The badge: a rounded square with an orange gradient
-    s = H - 6 * k
-    x0, y0 = 3 * k, 3 * k
+    # The badge: a green rounded square, like Garry's Mod's icon
+    s = min(W, H) - 4 * k
+    x0, y0 = (W - s) // 2, (H - s) // 2
     grad = Image.new("RGBA", (s, s))
     gd = ImageDraw.Draw(grad)
     for y in range(s):
         t = y / (s - 1)
-        c = tuple(int(a + (b - a) * t) for a, b in zip(ORANGE_TOP, ORANGE_BOTTOM))
+        c = tuple(int(a + (b - a) * t) for a, b in zip(GREEN_TOP, GREEN_BOTTOM))
         gd.line([(0, y), (s, y)], fill=c + (255,))
+    radius = s // 5
     mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, s - 1, s - 1], radius=s // 5, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, s - 1, s - 1], radius=radius, fill=255)
     shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    shadow.paste((0, 0, 0, 140), (x0 + k, y0 + 2 * k), mask)
-    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(2 * k)))
+    shadow.paste((0, 0, 0, 120), (x0, y0 + k), mask)
+    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(k)))
     img.paste(grad, (x0, y0), mask)
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([x0, y0, x0 + s - 1, y0 + s - 1], radius=s // 5, outline=OUTLINE + (255,), width=k)
-    # The H, white with a dark edge
-    f = _font(int(s * 0.78))
-    cx, cy = x0 + s // 2, y0 + s // 2 + k
-    d.text((cx + k, cy + 2 * k), "H", font=f, fill=(90, 40, 10, 200), anchor="mm")
-    d.text((cx, cy), "H", font=f, fill=(255, 255, 255, 255), anchor="mm", stroke_width=k, stroke_fill=OUTLINE + (255,))
 
-    # The name: "Hamada's" over "MOD"
-    tx = x0 + s + 7 * k
-    d.text((tx, 2 * k), "Hamada's", font=_font(29 * k), fill=(255, 255, 255, 255), anchor="la",
-           stroke_width=2 * k, stroke_fill=(20, 20, 20, 255))
-    d.text((tx + k, 34 * k), "MOD", font=_font(24 * k), fill=ORANGE_TOP + (255,), anchor="la",
-           stroke_width=2 * k, stroke_fill=(20, 20, 20, 255))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([x0, y0, x0 + s - 1, y0 + s - 1], radius=radius,
+                        outline=OUTLINE + (255,), width=k)
+    # A faint top highlight keeps the flat badge from looking muddy at small menu sizes.
+    inset = max(2 * k, s // 14)
+    d.rounded_rectangle([x0 + inset, y0 + inset, x0 + s - 1 - inset, y0 + s - 1 - inset],
+                        radius=max(1, radius - inset // 2), outline=(255, 255, 255, 46), width=k)
+
+    # The lowercase h: white over a soft dark-green shadow.
+    glyph = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    _draw_h(glyph, s, (18, 64, 8, 170))
+    front = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    _draw_h(front, s, (255, 255, 255, 255))
+    img.alpha_composite(glyph, (x0, y0 + k))
+    img.alpha_composite(front, (x0, y0))
     return img.resize((width, height), Image.Resampling.LANCZOS)
 
 

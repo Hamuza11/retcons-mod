@@ -308,7 +308,7 @@ Main menu > Achievements lists 20, with progress bars for the counted ones. They
 | Deja Vu | Load a saved build on a different map from the one it was built on |
 | Online | Join a dedicated server |
 | On the Air | Host a game over Wi-Fi that someone joins |
-| Yes, I'm the real Hamada | Play on a dedicated server with your name set to Hamada |
+| Yes, I'm the real Hamuza11 | Play on a dedicated server with your name set to Hamuza11 |
 | Hide in Plain Sight | Win a round of Prop Hunt as a prop, still hidden at the end |
 | Survivor | Live through wave 10 of Zombie Survival |
 | Top Frag | Win a game of Deathmatch (against at least one other player) |

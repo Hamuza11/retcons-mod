@@ -24,7 +24,7 @@ enum {
     ACH_ONLINE,       // join a dedicated server
     ACH_ON_THE_AIR,   // host a game over Wi-Fi that someone joins
     // 1.7.1
-    ACH_REAL_HAMADA,  // play on a dedicated server named Hamada
+    ACH_REAL_HAMUZA11,  // play on a dedicated server named Hamuza11
     ACH_PROP_HUNT,    // Hide in Plain Sight: win a round of Prop Hunt as a prop
     ACH_SURVIVOR,     // Survivor: live through wave 10 of Zombie Survival
     ACH_TOP_FRAG,     // Top Frag: win a game of Deathmatch

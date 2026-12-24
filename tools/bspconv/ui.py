@@ -221,7 +221,7 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
     from .brand import draw_logo
 
     logo = draw_logo()
-    add_image("logo", logo, 256, 64)
+    add_image("logo", logo, 64, 64)
     # Blood splats and bullet holes. The game draws decals as "modulate" ones (surface x texture x 2, as
     # HL2's DecalModulate does), so each is laid on neutral grey first: grey leaves the wall as it is
     decals = 0

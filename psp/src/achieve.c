@@ -36,7 +36,7 @@ static const AchDef k_ach[ACH_COUNT] = {
     {"Deja Vu", "Load a saved build on another map", 0},
     {"Online", "Join a dedicated server", 0},
     {"On the Air", "Host on Wi-Fi and have someone join", 0},
-    {"Yes, I'm the real Hamada", "Play on a server as Hamada", 0},
+    {"Yes, I'm the real Hamuza11", "Play on a server as Hamuza11", 0},
     {"Hide in Plain Sight", "Win a round of Prop Hunt as a prop", 0},
     {"Survivor", "Live through wave 10 of Zombie Survival", 0},
     {"Top Frag", "Win a game of Deathmatch", 0},

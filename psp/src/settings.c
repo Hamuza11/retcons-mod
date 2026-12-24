@@ -139,6 +139,7 @@ static const CreditLine k_credits[] = {
 #else
     {FONT_LARGE, C_TEXT, "Hamada's Mod"},
     {FONT_SMALL, C_TEXT, "A physics sandbox for the PSP"},
+    {FONT_SMALL, C_TEXT, "Mod by Hamuza11"},
     {FONT_SMALL, C_TEXT, "(formerly Retcon's Mod)"},
 #endif
     {-1, 0, NULL},
