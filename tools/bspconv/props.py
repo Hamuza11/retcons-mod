@@ -9,7 +9,8 @@ import struct
 from . import pspimage
 from .materials import MaterialLoader
 from .models import load_model, pose_in_sequence
-from .viewmodels import load_arms_only, load_viewmodel
+from .viewmodels import (LOW_DETAIL_MAX_TRIS, LOW_DETAIL_ROOT_LOD, load_arms_only,
+                         load_viewmodel)
 from .phy import align_to_mesh, hull_planes, read_convex_pieces, simplify
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
@@ -23,6 +24,11 @@ TIERS = {
     # PSP-1000: coarser LODs like GMod's Model Detail: Low, and a lower triangle budget
     "low": {"tex": 64, "max_tris": 300, "root_lod": 2},
 }
+
+# Vehicles and view models have more separate parts than ordinary props. In low detail they use LOD 1
+# and a larger budget so wheels, hands and moving parts keep their shape.
+LOW_VEHICLE_MAX_TRIS = 600
+LOW_VEHICLE_ROOT_LOD = 1
 
 
 SHAPES = {"box": 0, "sphere": 1, "cylinder": 2, "hull": 3}
@@ -101,6 +107,14 @@ def _surface_class(surfaceprop):
     return 0
 
 
+def _is_vehicle(mdl_path, flags):
+    path = mdl_path.lower().replace("\\", "/")
+    if "/props_vehicles/" in "/" + path or os.path.basename(path) in ("buggy.mdl", "airboat.mdl"):
+        return True
+    category = (flags >> 16) & 0xFF
+    return 0 <= category < len(CATEGORIES) and CATEGORIES[category] == "Vehicles"
+
+
 def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, max_tris=None, tex_size=None,
                posed=None):
     """Writes a .ppak and returns {model path: index in the pack} for the models that made it in.
@@ -150,16 +164,26 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
         return tex_index[path]
 
     for mdl_path, label, shape, mflags in prop_list:
+        low = tier_name == "low"
+        vm = VM_OPTS.get((mdl_path, label))
+        vehicle = low and max_tris is None and not vm and _is_vehicle(mdl_path, mflags)
         skin = (mflags >> 24) & 0xFF
         mflags &= 0xFFFFFF
-        vm = VM_OPTS.get((mdl_path, label))
+        # Low-detail view models use their own LOD and budget, unless a caller overrides the budget
+        # (the map's static props pass one).
+        vm_low = low and max_tris is None
         try:
             if vm and vm.get("vmhands"):
-                m = load_arms_only(fs, mdl_path, VM_ARMS, int(tier["max_tris"] * 0.5),
-                                   root_lod=tier["root_lod"])
+                vm_tris = LOW_DETAIL_MAX_TRIS if vm_low else tier["max_tris"]
+                vm_root = LOW_DETAIL_ROOT_LOD if vm_low else tier["root_lod"]
+                m = load_arms_only(fs, mdl_path, VM_ARMS, int(vm_tris * 0.5), root_lod=vm_root)
             elif vm and vm.get("vm"):
-                m = load_viewmodel(fs, mdl_path, VM_ARMS, int(tier["max_tris"] * 0.7), skin,
-                                   arms_tris=int(tier["max_tris"] * 0.4), root_lod=tier["root_lod"])
+                vm_tris = LOW_DETAIL_MAX_TRIS if vm_low else tier["max_tris"]
+                vm_root = LOW_DETAIL_ROOT_LOD if vm_low else tier["root_lod"]
+                m = load_viewmodel(fs, mdl_path, VM_ARMS, int(vm_tris * 0.7), skin,
+                                   arms_tris=int(vm_tris * 0.4), root_lod=vm_root)
+            elif vehicle:
+                m = load_model(fs, mdl_path, LOW_VEHICLE_MAX_TRIS, skin, root_lod=LOW_VEHICLE_ROOT_LOD)
             else:
                 m = load_model(fs, mdl_path, tier["max_tris"], skin, root_lod=tier["root_lod"])
                 if m is not None and posed and mdl_path in posed:

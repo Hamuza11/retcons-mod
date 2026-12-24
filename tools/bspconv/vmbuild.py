@@ -29,6 +29,7 @@ from .models import load_model
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
 from .props import VM_ARMS, VM_OPTS, read_prop_list
+from .viewmodels import LOW_DETAIL_MAX_TRIS, LOW_DETAIL_ROOT_LOD
 from .vpk import GameFS
 
 PVMD_MAGIC = b"PVMD"
@@ -52,8 +53,9 @@ MAX_PALETTE = 96  # vmodel.c's limit
 # Baking rates: the long idles (breathing) are slow, the actions need more frames
 TIERS = {
     "high": {"tex": 128, "max_tris": 800, "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
-    # PSP-1000: coarser LODs like GMod's Model Detail: Low, fewer triangles and slower, shorter animations
-    "low": {"tex": 64, "max_tris": 300, "root_lod": 2, "idle_fps": 4.0, "idle_max": 16, "fps": 10.0, "max": 24},
+    # PSP-1000: LOD 1 keeps fingers and moving parts, with fewer triangles and slower, shorter animations
+    "low": {"tex": 64, "max_tris": LOW_DETAIL_MAX_TRIS, "root_lod": LOW_DETAIL_ROOT_LOD,
+            "idle_fps": 4.0, "idle_max": 16, "fps": 10.0, "max": 24},
 }
 
 

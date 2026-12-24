@@ -17,6 +17,7 @@
 #include "net.h"
 #include "pak.h"
 #include "pmap_format.h"
+#include "settings.h"
 
 #define DEG2RAD (3.14159265f / 180.0f)
 #define MAX_PALETTE 64
@@ -2489,7 +2490,11 @@ void npcs_draw(Map *m, const Camera *cam) {
 #endif
     sceGuEnable(GU_CULL_FACE);
     sceGuFrontFace(GU_CCW);
-    sceGuTexFilter(GU_NEAREST_MIPMAP_NEAREST, GU_NEAREST);
+    if (settings_texture_filter()) {
+        sceGuTexFilter(GU_LINEAR_MIPMAP_LINEAR, GU_LINEAR);
+    } else {
+        sceGuTexFilter(GU_NEAREST_MIPMAP_NEAREST, GU_NEAREST);
+    }
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
     sceGuTexScale(1.0f, 1.0f);
     sceGuTexOffset(0.0f, 0.0f);

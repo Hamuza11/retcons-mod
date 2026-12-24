@@ -558,28 +558,71 @@ def _decimate(m, target):
     _qem_decimate(m, target)
 
 
+def _split_budget(counts, target):
+    """Splits a triangle budget across parts by size, keeping up to four triangles for small parts."""
+    total = sum(counts)
+    if total <= target or total <= 0:
+        return list(counts)
+    n = len(counts)
+    budget = [0] * n
+    active = [i for i, c in enumerate(counts) if c > 0]
+    if target < len(active):
+        for i in sorted(active, key=lambda i: counts[i], reverse=True)[:max(0, target)]:
+            budget[i] = 1
+        return budget
+    for i in active:
+        budget[i] = 1
+    extra = target - len(active)
+    for i in sorted(active, key=lambda i: counts[i]):
+        add = min(counts[i] - 1, 3, extra)
+        budget[i] += add
+        extra -= add
+        if extra <= 0:
+            break
+    left = target - sum(budget)
+    if left > 0:
+        spare = [counts[i] - budget[i] for i in range(n)]
+        total_spare = sum(spare)
+        if total_spare > 0:
+            quot = [left * s // total_spare for s in spare]
+            rem = [left * s % total_spare for s in spare]
+            for i in range(n):
+                budget[i] += quot[i]
+            left = target - sum(budget)
+            for i in sorted(range(n), key=lambda i: rem[i], reverse=True):
+                if left <= 0:
+                    break
+                if budget[i] < counts[i]:
+                    budget[i] += 1
+                    left -= 1
+    return budget
+
+
 def _qem_decimate(m, target):
     """Quadric edge collapse (Garland & Heckbert) across all of the model's meshes, for characters with no low
     LODs of their own (a 30,000-triangle Workshop player model down to the PSP's 900). Clustering tears such
-    models apart at their UV seams; this keeps each part's shape. Vertices are welded by position; each
-    triangle corner keeps its own UV, normal and bone, so only positions move (onto the edge's other end).
-    Open edges and the borders between materials are held by extra planes, and a collapse that would turn a
-    triangle over is refused."""
+    models apart at their UV seams; this keeps each part's shape. Vertices are welded by position inside each
+    mesh; each triangle corner keeps its own UV, normal and bone, so only positions move (onto the edge's
+    other end). Open edges and UV/normal seams are held by extra planes, mesh borders and rigid bone seams
+    never collapse, every disconnected part and rigid bone island keeps its own triangle share, and a
+    collapse that would turn a triangle over is refused."""
     import heapq
 
     import numpy as np
 
     pos_of = {}
     P = []
+    node_mesh = []
     corner_pos = []  # per mesh: its vertices' welded position ids
-    for mesh in m.meshes:
+    for mi, mesh in enumerate(m.meshes):
         ids = []
         for v in mesh.verts:
-            key = (round(v[5], 3), round(v[6], 3), round(v[7], 3))
+            key = (mi, round(v[5], 3), round(v[6], 3), round(v[7], 3))
             i = pos_of.get(key)
             if i is None:
                 i = pos_of[key] = len(P)
                 P.append(v[5:8])
+                node_mesh.append(mi)
             ids.append(i)
         corner_pos.append(ids)
     P = np.array(P, float)
@@ -626,15 +669,22 @@ def _qem_decimate(m, target):
             else:
                 key, aa, ab = (eb, ea), attrs[(k + 1) % 3], attrs[k]
             edge_info.setdefault(key, []).append((ti, aa, ab))
-    # Open edges, material borders and UV/normal/bone seams: hold them with a plane through the edge,
-    # upright to its triangle, weighted heavily. This keeps texture seams, hard edges and skinning
-    # boundaries intact while the rest of the mesh decimates.
+    # Open edges and UV/normal/bone seams: hold them with a plane through the edge, upright to its
+    # triangle, weighted heavily. This keeps texture seams, hard edges and skinning boundaries intact
+    # while the rest of the mesh decimates. Edges on a rigid bone seam are locked outright so animated
+    # view-model parts stay attached to their own bones. Each lock is kept at both endpoints and moves
+    # with the surviving endpoint when a vertex collapses along an ordinary edge.
+    locked = [set() for _ in range(n)]
     for (a, b), recs in edge_info.items():
         ts = list(dict.fromkeys(r[0] for r in recs))
-        seam = (len(ts) == 1 or len({tris[t][3] for t in ts}) > 1
-                or any(ra[5] != rb[5] for _ti, ra, rb in recs))
+        ref_a, ref_b = recs[0][1], recs[0][2]
+        bone_seam = (any(ra[5] != rb[5] for _ti, ra, rb in recs)
+                     or any(ra[5] != ref_a[5] or rb[5] != ref_b[5] for _ti, ra, rb in recs[1:]))
+        if bone_seam:
+            locked[a].add(b)
+            locked[b].add(a)
+        seam = len(ts) == 1 or bone_seam
         if not seam:
-            ref_a, ref_b = recs[0][1], recs[0][2]
             seam = any(not same_corner(ref_a, ra) or not same_corner(ref_b, rb) for _ti, ra, rb in recs[1:])
         if seam:
             t = tris[ts[0]]
@@ -648,6 +698,44 @@ def _qem_decimate(m, target):
                 w = np.outer(pl, pl) * float(np.dot(d, d)) * 20.0
                 Q[a] += w
                 Q[b] += w
+
+    # Every disconnected part and every rigid bone island keeps its own share of the budget, so a
+    # wheel, hand, finger or small moving weapon part is not collapsed away while a larger mesh uses
+    # up all the triangles. Locked bone seams count as cuts, so each rigid bone part gets a floor.
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for a, b, c, _mi, _t in tris:
+        for x, y in ((a, b), (b, c), (c, a)):
+            if y not in locked[x]:
+                union(x, y)
+    comp_of_root = {}
+    comp_of_node = [0] * n
+    for i in range(n):
+        root = find(i)
+        comp = comp_of_root.get(root)
+        if comp is None:
+            comp = comp_of_root[root] = len(comp_of_root)
+        comp_of_node[i] = comp
+    tri_comp = [comp_of_node[t[0]] for t in tris]
+    comp_count = [0] * len(comp_of_root)
+    for comp in tri_comp:
+        comp_count[comp] += 1
+    # Reserve most of each part's fair share as a floor. A part whose edges cannot collapse further
+    # leaves the rest of the budget to the other parts instead of blocking the total budget.
+    comp_shares = _split_budget(comp_count, target)
+    comp_budget = [min(c, max(1, s * 3 // 4)) if c > 0 else 0 for c, s in zip(comp_count, comp_shares)]
+    live_comp = list(comp_count)
 
     def edge_plan(a, b):
         """(error, best position) for collapsing edge (a, b): an endpoint or the optimal point on it."""
@@ -705,28 +793,42 @@ def _qem_decimate(m, target):
 
     while live > target and heap:
         c, u, v = heapq.heappop(heap)
-        if not (alive_v[u] and alive_v[v]) or not any(v in tris[ti][:3] for ti in vt[u]):
+        if not (alive_v[u] and alive_v[v]) or node_mesh[u] != node_mesh[v] or v in locked[u]:
+            continue
+        killed = [ti for ti in vt[u] if alive_t[ti] and v in tris[ti][:3]]
+        if not killed:
+            continue
+        comp = comp_of_node[u]
+        if live_comp[comp] - len(killed) < comp_budget[comp]:
             continue
         c_now, pos = edge_plan(u, v)
         if abs(c - c_now) > 1e-6 * max(1.0, abs(c)):
             continue  # stale: the quadrics changed since this was queued
         if flips(u, v, pos):
             continue
+        for ti in killed:
+            alive_t[ti] = False
+            live -= 1
+            live_comp[comp] -= 1
+            for x in tris[ti][:3]:
+                vt[x].discard(ti)
         for ti in list(vt[u]):
             if not alive_t[ti]:
                 continue
             t = tris[ti]
-            if v in t[:3]:
-                alive_t[ti] = False
-                live -= 1
-                for x in t[:3]:
-                    vt[x].discard(ti)
-            else:
-                for k in range(3):
-                    if t[k] == u:
-                        t[k] = v
-                vt[v].add(ti)
+            for k in range(3):
+                if t[k] == u:
+                    t[k] = v
+            vt[v].add(ti)
         vt[u].clear()
+        # Seam locks follow the surviving endpoint, so a later collapse cannot cross a bone seam that
+        # moved when its vertex collapsed along an ordinary edge.
+        for x in list(locked[u]):
+            locked[x].discard(u)
+            if x != v:
+                locked[x].add(v)
+                locked[v].add(x)
+        locked[u].clear()
         alive_v[u] = False
         P[v] = pos
         Q[v] += Q[u]

@@ -27,6 +27,7 @@ typedef struct {
     // Multiplayer > Profile: how other players see you
     int player_colour;  // profile_colour index: tints your player model and name (0: none)
     int physgun_colour; // profile_colour index for your physics gun's beam (0: GMod's blue)
+    int texture_filter; // 0/1: 0 nearest texels and mips (crisp), 1 smooth filtering
     char name[16];      // your name in games ("": the PSP's nickname)
     char gamemode[16];  // New Game's gamemode ("": Sandbox)
 } Settings;
@@ -48,6 +49,8 @@ void settings_load(void);
 void settings_save(void);
 // Options > Target FPS in frames a second
 int settings_target_fps(void);
+// Options > Texture filtering: 0 nearest texels and mips, 1 smooth filtering
+int settings_texture_filter(void);
 // Options > LOD distance: how far props, static props and NPCs are drawn, as a multiple of the usual
 // distance (0.5 to 2; the draw distance still caps it)
 float settings_lod_scale(void);

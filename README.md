@@ -319,11 +319,15 @@ The PSP doesn't let a game read its model directly, so the page's "Playing on" l
 Sound, look speed, invert look, God mode (also games you host), player model, third-person view, NPC thinking,
 NPCs ignore players, unlimited ammo, HEV suit (100 suit power at spawn that takes 80% of the damage, as in HL2),
 spawn with weapons (off: just the toolbox, and the spawn menu's Weapons list for the rest), show HUD, crosshair,
-show FPS, target FPS, draw distance, LOD distance, physics quality, debug overlay, updates and the credits.
+show FPS, target FPS, draw distance, LOD distance, texture filtering, physics quality, debug overlay, updates
+and the credits.
 
 **Target FPS** paces the game to 25, 30, 60 (the default) or 120 frames a second. 25 and 30 run steadier than a
 frame rate that keeps dropping, with physics still in real time. The screen shows 60 a second at most, so 120
 stops waiting for it: the game reacts sooner, but the picture can tear.
+
+**Texture filtering** is Off by default: textures use nearest texels and nearest mips, so they stay crisp. On
+uses smooth filtering instead.
 
 **LOD distance** is a slider for how far away props, the map's own props and NPCs are still drawn before they
 pop out: 0.5x, 0.75x, 1x (the default), 1.5x or 2x the usual distance (2,400 units for props, 2,200 for NPCs,

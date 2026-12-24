@@ -10,6 +10,7 @@
 #include "gfx.h"
 #include "mem.h"
 #include "pak.h"
+#include "settings.h"
 
 #define VTYPE (GU_TEXTURE_32BITF | GU_NORMAL_32BITF | GU_VERTEX_32BITF | GU_INDEX_16BIT | GU_TRANSFORM_3D)
 
@@ -96,7 +97,11 @@ void proplib_begin(void) {
     gfx_flash_lit_begin();
     sceGuEnable(GU_CULL_FACE);
     sceGuFrontFace(GU_CCW);
-    sceGuTexFilter(GU_NEAREST_MIPMAP_NEAREST, GU_NEAREST);
+    if (settings_texture_filter()) {
+        sceGuTexFilter(GU_LINEAR_MIPMAP_LINEAR, GU_LINEAR);
+    } else {
+        sceGuTexFilter(GU_NEAREST_MIPMAP_NEAREST, GU_NEAREST);
+    }
     sceGuTexLevelMode(GU_TEXTURE_AUTO, 0.0f);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
     sceGuAlphaFunc(GU_GREATER, 0x80, 0xFF);

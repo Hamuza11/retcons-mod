@@ -13,17 +13,22 @@
 
 #define SETTINGS_PATH "data/settings.cfg"
 
-Settings g_settings = {1, 3, 0, 1, 0, 1, 1, 1, 4, 3, 2, 3, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, "", ""};
+Settings g_settings = {1, 3, 0, 1, 0, 1, 1, 1, 4, 3, 2, 3, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, "", ""};
 
 // Values with names show the name; other multi-step options show dots; 0/1 options a checkbox
 static const char *const k_dist_names[] = {"Near", "Medium", "Far", "Full"};
 static const char *const k_quality_names[] = {"Low", "Medium", "High"};
 static const char *const k_fps_names[] = {"25", "30", "60", "120"};
+static const char *const k_texture_names[] = {"Off", "On"};
 static const int k_fps[] = {25, 30, 60, 120};
 
 int settings_target_fps(void) {
     int i = g_settings.target_fps;
     return k_fps[i >= 0 && i < 4 ? i : 2];
+}
+
+int settings_texture_filter(void) {
+    return g_settings.texture_filter != 0;
 }
 
 float settings_lod_scale(void) {
@@ -61,6 +66,7 @@ static Option k_options[] = {
     {"target_fps", "Target FPS", &g_settings.target_fps, 0, 3, k_fps_names},
     {"draw_dist", "Draw distance", &g_settings.draw_dist, 1, 4, k_dist_names},
     {"lod", "LOD distance", &g_settings.lod, 1, 5, NULL}, // slider dots
+    {"texture_filter", "Texture filtering", &g_settings.texture_filter, 0, 1, k_texture_names},
     {"physics", "Physics quality", &g_settings.physics, 1, 3, k_quality_names},
 #ifdef PS2
     {"vu1", "VU1 renderer (faster)", &g_settings.vu1, 0, 1, NULL},

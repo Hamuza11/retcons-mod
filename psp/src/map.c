@@ -3,6 +3,7 @@
 #include "gfx.h"
 #include "mem.h"
 #include "pak.h"
+#include "settings.h"
 
 #include <math.h>
 #include <pspge.h>
@@ -622,8 +623,12 @@ void map_draw(const Map *m, const Camera *cam, MapDrawStats *stats) {
     sceGuEnable(GU_TEXTURE_2D);
     sceGuEnable(GU_FRAGMENT_2X); // vertex lighting is stored at half brightness (see geometry.py)
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
-    // Nearest texel and nearest mip: crisp unfiltered textures, no bilinear blur
-    sceGuTexFilter(GU_NEAREST_MIPMAP_NEAREST, GU_NEAREST);
+    // Options > Texture filtering: off gives crisp nearest texel and nearest mip sampling
+    if (settings_texture_filter()) {
+        sceGuTexFilter(GU_LINEAR_MIPMAP_LINEAR, GU_LINEAR);
+    } else {
+        sceGuTexFilter(GU_NEAREST_MIPMAP_NEAREST, GU_NEAREST);
+    }
     sceGuTexLevelMode(GU_TEXTURE_AUTO, 0.0f);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
     sceGuFrontFace(GU_CCW);

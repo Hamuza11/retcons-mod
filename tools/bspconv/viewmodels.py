@@ -14,6 +14,11 @@ from .models import ModelMesh, StudioModel, load_model
 
 IDLE_ACTS = ("ACT_VM_IDLE", "ACT_VM_IDLE_LOWERED", "ACT_VM_DRAW")
 
+# Low-detail first-person models need more shape than ordinary props: LOD 2 drops fingers and moving
+# parts, and a larger budget keeps the hands and weapon pieces readable.
+LOW_DETAIL_MAX_TRIS = 480
+LOW_DETAIL_ROOT_LOD = 1
+
 
 def _idle(sk):
     for act in IDLE_ACTS:

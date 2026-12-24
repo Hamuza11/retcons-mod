@@ -5,6 +5,8 @@
 #include <pspgum.h>
 #include <pspkernel.h>
 
+#include "settings.h"
+
 #define SEGMENTS 16 // 22.5 degrees each, small enough that no on-screen triangle hits the GE's guard band
 #define RINGS 7     // from 30 degrees below the horizon up to the zenith
 #define RADIUS 800.0f
@@ -170,7 +172,11 @@ void sky_draw(const Camera *cam) {
     if (g_use_box) {
         sceGuEnable(GU_TEXTURE_2D);
         sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
-        sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+        if (settings_texture_filter()) {
+            sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+        } else {
+            sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+        }
         sceGuTexWrap(GU_CLAMP, GU_CLAMP);
         sceGuTexScale(1.0f, 1.0f);
         sceGuTexOffset(0.0f, 0.0f);

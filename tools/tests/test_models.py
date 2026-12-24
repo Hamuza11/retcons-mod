@@ -592,6 +592,44 @@ def test_qem_optimal_placement_and_seams():
     check(cross and min(cross) > 1.0, "QEM does not collapse edges across a bone seam")
 
 
+def test_low_detail_viewmodel_and_vehicle():
+    from bspconv import props, viewmodels
+
+    check(viewmodels.LOW_DETAIL_MAX_TRIS >= 300, "low view models keep a useful triangle budget")
+    check(viewmodels.LOW_DETAIL_ROOT_LOD == 1, "low view models start at LOD 1")
+    check(props.LOW_VEHICLE_MAX_TRIS >= 300, "low vehicles keep a useful triangle budget")
+    check(props.LOW_VEHICLE_ROOT_LOD == 1, "low vehicles start at LOD 1")
+    check(props._is_vehicle("models/buggy.mdl", 0), "the Jeep uses the vehicle low path")
+    check(props._is_vehicle("models/props_vehicles/car002a_physics.mdl", 0),
+          "props_vehicles models use the vehicle low path")
+    check(props._is_vehicle("props_vehicles/car002a_physics.mdl", 0),
+          "relative props_vehicles paths use the vehicle low path")
+
+    # A vehicle is many separate meshes (body and wheels). QEM must keep every part, instead of
+    # welding touching parts together and collapsing a whole wheel away.
+    boxes = [
+        ("vehicle/body", (-1.0, -2.0, 0.5, 1.0, 2.0, 1.2)),
+        ("vehicle/wheel_fl", (-1.1, -1.6, 0.0, -0.7, -1.0, 0.6)),
+        ("vehicle/wheel_fr", (0.7, -1.6, 0.0, 1.1, -1.0, 0.6)),
+        ("vehicle/wheel_rl", (-1.1, 1.0, 0.0, -0.7, 1.6, 0.6)),
+        ("vehicle/wheel_rr", (0.7, 1.0, 0.0, 1.1, 1.6, 0.6)),
+    ]
+    fs = MemoryFS()
+    meshes = [box_mesh(material, bounds, 4, [4]) for material, bounds in boxes]
+    path = add_fixture(fs, "vehicle", [part("vehicle", meshes)], version=44)
+    m = models.load_model(fs, path, 300, root_lod=viewmodels.LOW_DETAIL_ROOT_LOD)
+    total = validate_model(m, budget=300)
+    check(m.lod == 0 and total <= 300, "low vehicle decimates to its budget")
+    check(len(m.meshes) == len(meshes), "every vehicle part survives low-detail decimation")
+    for mesh, (_material, bounds) in zip(m.meshes, boxes):
+        check(mesh.tris, "a vehicle part was collapsed away")
+        center = [(bounds[k] + bounds[k + 3]) * 0.5 for k in range(3)]
+        pts = [v[5:8] for v in mesh.verts]
+        got = [sum(p[k] for p in pts) / len(pts) for k in range(3)]
+        check(max(abs(got[k] - center[k]) for k in range(3)) < 0.75,
+              "a vehicle part stayed in its own place")
+
+
 def main():
     tests = [
         test_weapon_viewmodel,
@@ -601,6 +639,7 @@ def main():
         test_lod_fallbacks,
         test_low_detail_root_lod,
         test_qem_optimal_placement_and_seams,
+        test_low_detail_viewmodel_and_vehicle,
     ]
     for test in tests:
         test()

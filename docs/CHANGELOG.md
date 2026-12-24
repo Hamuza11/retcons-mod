@@ -81,9 +81,12 @@ another protocol don't show up in Join Game or Online Servers.
   `--folder NAME`, `--max-mb N` and `--repo OWNER/REPO`; the PowerShell scripts still work on Windows.
 - **Low-detail files for the PSP-1000:** the `.low` outputs keep low-detail settings so 32 MB systems have
   room for their maps. Maps use 64 px textures, coarser tessellation and lighting and a 64 px skybox; core and
-  map props use LOD 2 with 300 and 180 triangles and 64/32 px textures; NPCs use LOD 2, 450 triangles, 64 px
-  textures, 12 fps and no ragdoll-only characters; first-person weapons use LOD 2, 300 triangles, 64 px
-  textures, 10 fps and shorter animations; extra props build separate low and full models. Sounds stay
+  map props use LOD 2 with 300 and 180 triangles and 64/32 px textures; vehicles use LOD 1 with 600
+  triangles; NPCs use LOD 2, 450 triangles, 64 px textures, 12 fps and no ragdoll-only characters;
+  first-person weapons use LOD 1, 480 triangles, 64 px textures, 10 fps and shorter animations; extra props
+  build separate low and full models. Low-detail QEM never collapses across separate meshes or rigid bone
+  seams and reserves triangles for every disconnected part and rigid bone part, so view-model fingers and
+  vehicle wheels stay intact. Sounds stay
   44.1 kHz in `PSN2` and stream from the card. Full files keep full detail. Building both tiers writes each
   file with its own detail settings again. This fixes `no room for ... .low.pmap` errors on 32 MB systems:
   reconvert the data to rebuild the `.low` files.
@@ -111,11 +114,13 @@ another protocol don't show up in Join Game or Online Servers.
   with or without `materials/` and `.vmt`, and base textures ignore a stray `materials/` prefix. Sounds
   use anti-aliased resampling and cubic interpolation and read extensible, 24-bit, 32-bit PCM and
   64-bit float WAV files. Simplified models use optimal QEM vertex placement and protect UV, normal and
-  bone seams. Model budgets are props 800, map props 500, NPCs 1000 and first-person weapons 800 triangles.
-  Rebuild assets to get these; formats are unchanged.
-- **Sharp textures:** the map, prop, NPC, first-person weapon and sky passes use nearest texel and
-  nearest mip sampling. This turns off bilinear texture filtering, so textures stay crisp. UI icons and
-  thumbnails still use smooth filtering. No asset rebuild is needed.
+  bone seams, and separate meshes and rigid bone seams never collapse. Model budgets are props 800, map
+  props 500, NPCs 1000 and first-person weapons 800 triangles. Rebuild assets to get these; formats are
+  unchanged.
+- **Texture filtering option:** Options > Texture filtering is Off by default, so the map, prop, NPC,
+  first-person weapon and sky passes use nearest texel and nearest mip sampling and textures stay crisp.
+  Set it to On for smooth filtering. UI icons and thumbnails always use smooth filtering. No asset rebuild
+  is needed.
 - **Compatibility:** the 1.18.0 engine reads raw, `RPKZ` and `RPKX` data; older engines cannot read
   `RPKX`, so keep a copy of old data if you may go back to a pre-1.18.0 engine. Game data version is now
   3; 1.18.0 releases tell PSPs with older data to update their data on the PC.
@@ -124,7 +129,8 @@ another protocol don't show up in Join Game or Online Servers.
   `python3 tools/tests/test_ram.py` compiles the sound, thumbnail, HUD, map and collision code for the
   PC and checks the sound cache clear, thumbnail unload and reload, HUD canvas growth, VRAM texture
   packing and the brush stamp wrap. `python3 tools/tests/test_converter.py` checks alpha palettes and
-  mip resizing, float VTF formats, 24/32-bit PCM WAV sounds and VMT path handling.
+  mip resizing, float VTF formats, 24/32-bit PCM WAV sounds and VMT path handling. `test_models.py` adds a
+  multi-part vehicle test for low-detail decimation.
   `tools/tests/make_smoke_data.py` writes `RPKX`/`PXI2`/`PTH2` synthetic data.
 - Network protocol remains 15; 1.18.0 plays with 1.12.0–1.17.0.
 
