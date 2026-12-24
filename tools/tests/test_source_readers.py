@@ -91,11 +91,16 @@ def test_vvd_fixups_and_layout():
                    num_bones=len(mdl.bones))
     check(vvd.version == 4 and vvd.num_lods == 3, "VVD header")
     check(len(vvd.fixups) == 4 and vvd.fixups[-1].lod == -1, "negative-LOD decoy is read but ignored")
+    check([f.lod for f in vvd.fixups[:3]] == [2, 1, 0], "fixup records run coarsest LOD to LOD 0")
+    # Each record holds only the vertices added at that LOD; their counts sum to the mesh size.
+    check([f.num_vertices for f in vvd.fixups[:3]] == [24, 30, 96], "per-LOD new vertex counts")
     mesh = parts[0]["models"][0]["meshes"][0]
-    counts = [len(used_vertex_ids(mesh, lod)) for lod in range(3)]  # LOD2, LOD1, LOD0? no: LOD 0,1,2
+    counts = [len(used_vertex_ids(mesh, lod)) for lod in range(3)]
     check(counts == [150, 54, 24], f"fixture LOD sizes differ: {counts}")
-    # Root LOD 0 loads the coarser segments too: LOD 2, LOD 1 then LOD 0 (the VTX ids are gathered in that order).
-    totals = [counts[2] + counts[1] + counts[0], counts[2] + counts[1], counts[2]]
+    check(vvd.fixups[2].num_vertices < len(mesh["verts"]),
+          "LOD 0 record holds only fine-only vertices, not the whole mesh")
+    # Root LOD 0 gathers all records, LOD 1 drops LOD 0's new vertices, LOD 2 keeps only the coarsest.
+    totals = counts
     for root, want in enumerate(totals):
         layout = vvd.layout_for_lod(mdl, root)
         check(len(layout.order) == want, f"root LOD {root} layout has {len(layout.order)} vertices, expected {want}")
@@ -125,11 +130,11 @@ def test_vvd_fixups_and_layout():
     mdl2 = read_mdl(fs.read(path), path)
     vvd2 = read_vvd(bytes(raw), checksum=mdl2.checksum, num_bones=len(mdl2.bones))
     expect_error(lambda: vvd2.layout_for_lod(mdl2, 0), "unsorted fixup LODs", "descending")
-    # A fixup table that ends before a mesh has its LOD 0 record is rejected.
+    # A fixup table that ends before the records cover the mesh is rejected.
     raw = bytearray(fs.read(path[:-4] + ".vvd"))
     struct.pack_into("<i", raw, 48, 2)  # only LOD 2 and LOD 1 records remain
     vvd3 = read_vvd(bytes(raw), checksum=mdl2.checksum, num_bones=len(mdl2.bones))
-    expect_error(lambda: vvd3.layout_for_lod(mdl2, 0), "missing LOD 0 fixup", "LOD 0")
+    expect_error(lambda: vvd3.layout_for_lod(mdl2, 0), "short fixup table", "cover")
 
 
 def test_vvd_fixups_across_models():
@@ -146,7 +151,7 @@ def test_vvd_fixups_across_models():
         check(len(layout.ranges) == 2, "layout has both meshes")
         for key, want_bounds in (((0, 0, 0), (-2.0, 1.0)), ((1, 0, 0), (1.0, 2.0))):
             mesh = parts[key[0]]["models"][0]["meshes"][0]
-            want = sum(len(used_vertex_ids(mesh, coarser)) for coarser in range(lod, 2))
+            want = len(used_vertex_ids(mesh, lod))
             off, count = layout.ranges[key]
             check(count == want, f"mesh {key} root LOD {lod} gathered count {count}, expected {want}")
             for i in range(count):

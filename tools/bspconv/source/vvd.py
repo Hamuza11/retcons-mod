@@ -68,8 +68,12 @@ class VvdFile:
             if mesh.num_vertices == 0:
                 groups[key] = ()
                 continue
+            # Records for one mesh run from the coarsest LOD down to LOD 0.
+            # Each record holds only the vertices added at that LOD, so the
+            # counts over all records of the mesh add up to its vertex count.
             recs = []
-            while pos < len(nonneg):
+            total = 0
+            while pos < len(nonneg) and total < mesh.num_vertices:
                 f = nonneg[pos]
                 if f.lod >= self.num_lods:
                     raise SourceFormatError(
@@ -77,16 +81,15 @@ class VvdFile:
                 if recs and f.lod >= recs[-1].lod:
                     raise SourceFormatError(
                         f"{self.path}: VVD fixup records for mesh {key} are not in descending LOD order")
+                if f.num_vertices <= 0:
+                    raise SourceFormatError(
+                        f"{self.path}: VVD fixup for mesh {key} has no vertices")
                 recs.append(f)
+                total += f.num_vertices
                 pos += 1
-                if f.lod == 0:
-                    break
-            if not recs or recs[-1].lod != 0:
+            if not recs or total != mesh.num_vertices:
                 raise SourceFormatError(
-                    f"{self.path}: VVD fixup table ends before mesh {key} has a LOD 0 record")
-            if recs[-1].num_vertices != mesh.num_vertices:
-                raise SourceFormatError(
-                    f"{self.path}: VVD LOD 0 fixup for mesh {key} has {recs[-1].num_vertices} vertices, "
+                    f"{self.path}: VVD fixup records for mesh {key} cover {total} vertices, "
                     f"the MDL mesh has {mesh.num_vertices}")
             groups[key] = tuple(recs)
         if pos != len(nonneg):

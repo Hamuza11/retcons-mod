@@ -15,8 +15,10 @@ Done and tested on synthetic fixtures:
   strip data) is rejected on its own so fallback still works, and a model with no valid LOD raises
   a clear error.
 - `viewmodel/` dedicated hand path: finest fingered arms LOD, separate low/high role budgets,
-  protected hand triangle floors, strict arm-to-weapon bone merge, bind-matrix checks and no
-  dropped or unposed arm vertices. `vmbuild.py` uses larger skin textures than weapon textures.
+  protected hand triangle floors, strict arm-to-weapon bone merge (core bones need an exact match;
+  `wrist`/`ulna` twist bones follow the matched forearm when the weapon skeleton lacks them),
+  bind-matrix checks and no dropped or unposed arm vertices. `vmbuild.py` uses larger skin textures
+  than weapon textures.
 - Tests: `tools/tests/test_source_readers.py`, `tools/tests/test_viewmodel_hands.py`,
   `tools/tests/test_models.py`.
 

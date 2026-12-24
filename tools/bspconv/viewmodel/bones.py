@@ -7,6 +7,7 @@ SEGMENTS = 3
 _HL2 = [[("valvebiped.bip01_%s_finger%d%s" % ("{s}", f, k)) for k in ("", "1", "2")]
         for f in range(FINGER_COUNT)]
 _TF2_NAMES = ("thumb", "index", "middle", "ring", "pinky")
+_HELPER_BONES = frozenset(("ulna", "wrist"))
 
 
 class ViewmodelError(ValueError):
@@ -15,6 +16,11 @@ class ViewmodelError(ValueError):
 
 def _names(bones):
     return {b.name.lower(): i for i, b in enumerate(bones)}
+
+
+def _is_helper_bone(name):
+    """True for ValveBiped arm twist bones, which deform but are not core joints."""
+    return any(part in _HELPER_BONES for part in name.split("_"))
 
 
 def hand_rig(bones):
@@ -100,8 +106,9 @@ def validate_bind_matrices(bones, label):
 def merge_bone_map(weapon_bones, arm_bones, used_bones, rig, arms_path="<arms>"):
     """Strict arm bone -> weapon bone map.
 
-    Every used non-finger arm bone (including both hand bones) needs an exact weapon bone name.
-    Finger bones may follow the nearest ancestor that has an exact weapon bone name.
+    Every used core arm bone (including both hand bones) needs an exact weapon bone name.
+    Finger bones and optional forearm twist bones (wrist, ulna) may follow the nearest
+    ancestor that has an exact weapon bone name.
     Returns a list of weapon bone indices per arm bone; -1 means the bone is unused and unmatched.
     """
     validate_bind_matrices(weapon_bones, "weapon skeleton")
@@ -119,23 +126,31 @@ def merge_bone_map(weapon_bones, arm_bones, used_bones, rig, arms_path="<arms>")
             hand_indices.add(side["hand"])
             hand_side[side["hand"]] = side["label"]
         finger_indices.update(side["finger_bones"])
+
+    def matched_bone(ab):
+        cur = ab
+        while cur >= 0:
+            name = arm_bones[cur].name.lower()
+            if name in by_name:
+                return by_name[name]
+            cur = arm_bones[cur].parent
+        return -1
+
     out = []
     for ab, bone in enumerate(arm_bones):
         name = bone.name.lower()
-        if ab in finger_indices:
-            cur = ab
-            while cur >= 0 and arm_bones[cur].name.lower() not in by_name:
-                cur = arm_bones[cur].parent
-            if cur < 0:
-                if ab in used:
-                    raise ViewmodelError(
-                        f"{arms_path}: finger bone '{name}' has no matching ancestor in the weapon skeleton")
-                out.append(-1)
-            else:
-                out.append(by_name[arm_bones[cur].name.lower()])
-            continue
         if name in by_name:
             out.append(by_name[name])
+        elif ab in finger_indices or _is_helper_bone(name):
+            target = matched_bone(ab)
+            if target >= 0:
+                out.append(target)
+            elif ab in used:
+                kind = "finger bone" if ab in finger_indices else "twist bone"
+                raise ViewmodelError(
+                    f"{arms_path}: {kind} '{name}' has no matching ancestor in the weapon skeleton")
+            else:
+                out.append(-1)
         elif ab in used or ab in hand_indices:
             role = f"{hand_side[ab]} hand bone" if ab in hand_side else "arm bone"
             raise ViewmodelError(

@@ -96,20 +96,34 @@ def used_vertex_ids(mesh, lod):
     return sorted({v for t in tris for v in t})
 
 
+def lod_gather_groups(mesh, num_lods):
+    """[(lod, [orig vertex ids])] for one mesh, coarsest LOD first.
+
+    A source vertex is stored once, in the group of the coarsest LOD that uses it.
+    The fixup record for that LOD holds exactly those vertices.
+    """
+    assigned = set()
+    groups = []
+    for lod in range(num_lods - 1, -1, -1):
+        new = [oid for oid in used_vertex_ids(mesh, lod) if oid not in assigned]
+        if not new:
+            continue
+        groups.append((lod, new))
+        assigned.update(new)
+    return groups
+
+
 def gather_plan(parts, num_lods):
-    """{ (bp, model, mesh, lod, orig_id): gathered id } for models with VVD fixups."""
+    """{ (bp, model, mesh, orig_id): gathered mesh vertex id } for VVD fixups."""
     plan = {}
     for bp_i, bp in enumerate(parts):
         for mi, model in enumerate(bp["models"]):
             for mesh_i, mesh in enumerate(model["meshes"]):
-                count = 0
-                for lod in range(num_lods - 1, -1, -1):
-                    used = used_vertex_ids(mesh, lod)
-                    if not used:
-                        continue
-                    for k, oid in enumerate(used):
-                        plan[(bp_i, mi, mesh_i, lod, oid)] = count + k
-                    count += len(used)
+                gid = 0
+                for _lod, ids in lod_gather_groups(mesh, num_lods):
+                    for oid in ids:
+                        plan[(bp_i, mi, mesh_i, oid)] = gid
+                        gid += 1
     return plan
 
 
@@ -223,13 +237,10 @@ def build_vvd(parts, num_lods, use_fixups, checksum=0):
         for bp_i, bp in enumerate(parts):
             for mi, model in enumerate(bp["models"]):
                 for mesh_i, mesh in enumerate(model["meshes"]):
-                    for lod in range(num_lods - 1, -1, -1):
-                        used = used_vertex_ids(mesh, lod)
-                        if not used:
-                            continue
+                    for lod, ids in lod_gather_groups(mesh, num_lods):
                         start = len(raw)
-                        raw.extend(mesh["verts"][oid] for oid in used)
-                        fixups.append((lod, start, len(used)))
+                        raw.extend(mesh["verts"][oid] for oid in ids)
+                        fixups.append((lod, start, len(ids)))
         decoy = (0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0, 1.0, 254)
         decoy_idx = len(raw)
         raw.append(decoy)
@@ -237,12 +248,12 @@ def build_vvd(parts, num_lods, use_fixups, checksum=0):
     lod_counts = []
     for root in range(8):
         if use_fixups:
-            total = sum(n for lod, _src, n in fixups if lod >= root) + 1
+            total = sum(n for lod, _src, n in fixups if 0 <= lod and lod >= root)
         else:
             total = len(raw)
         lod_counts.append(total)
     if use_fixups:
-        # Make all eight header slots non-increasing.
+        # Make all eight header slots non-increasing, like studiomdl.
         for root in range(num_lods, 8):
             lod_counts[root] = lod_counts[num_lods - 1]
     hdr = bytearray(64)
@@ -327,8 +338,8 @@ def build_vtx(version, parts, layout=None, vtx_lods=None, sg_split=False, corrup
             for k, mesh in enumerate(meshes):
                 gmap = None
                 if gathered is not None:
-                    gmap = {oid: gid for (b, m, me, l, oid), gid in gathered.items()
-                            if (b, m, me, l) == (bp_i, mi, k, lod)}
+                    gmap = {oid: gid for (b, m, me, oid), gid in gathered.items()
+                            if (b, m, me) == (bp_i, mi, k)}
                     if not gmap and used_vertex_ids(mesh, lod):
                         raise AssertionError("missing gathered map for fixup fixture")
                 mesh_flags = mesh.get("flags", 0)
@@ -465,7 +476,7 @@ def validate_model(m, budget=None):
 
 # --- Weapon / arms skeletal fixtures ---------------------------------------------------------------
 
-def arm_bone_table(include_fingers=True, sides=("l", "r")):
+def arm_bone_table(include_fingers=True, sides=("l", "r"), include_twist=False):
     """Hierarchy of ValveBiped arm bones; returns (bone dicts, {name: index})."""
     bones, index = [], {}
 
@@ -478,6 +489,9 @@ def arm_bone_table(include_fingers=True, sides=("l", "r")):
     for side in sides:
         upper = add(f"valvebiped.bip01_{side}_upperarm", root)
         fore = add(f"valvebiped.bip01_{side}_forearm", upper)
+        if include_twist:
+            add(f"valvebiped.bip01_{side}_wrist", fore)
+            add(f"valvebiped.bip01_{side}_ulna", fore)
         hand = add(f"valvebiped.bip01_{side}_hand", fore)
         if include_fingers:
             for f in range(5):
@@ -493,7 +507,7 @@ def flat_bones(names):
 
 
 def arms_parts(bones, index, include_fingers=True, sides="lr", hands="lr", lod2=True,
-               extra_bone=None):
+               extra_bone=None, extra_bones=()):
     """Synthetic arms: two dense palms, five finger boxes per hand on finger segment 0.
 
     The palms have two embedded LODs (dense then coarse); the finger boxes exist only in
@@ -516,6 +530,10 @@ def arms_parts(bones, index, include_fingers=True, sides="lr", hands="lr", lod2=
     if extra_bone is not None:
         b = index[extra_bone]
         meshes.append(box_mesh("arms/sleeve", (-0.2, -0.4, 0.0, 0.2, -0.1, 0.2), 2, [2], bone=b))
+    for k, name in enumerate(extra_bones):
+        b = index[name]
+        x0 = -0.35 + 0.15 * k
+        meshes.append(box_mesh("arms/sleeve", (x0, -0.4, 0.0, x0 + 0.1, -0.1, 0.2), 1, [1], bone=b))
     return [part("arms", meshes)]
 
 

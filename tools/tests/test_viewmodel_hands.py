@@ -94,6 +94,26 @@ def test_role_budgets_and_merge_map():
               "finger bone maps to its own weapon finger bone")
 
 
+def test_twist_bones_follow_forearm():
+    fs = MemoryFS()
+    arm_bones, arm_idx = arm_bone_table(include_twist=True)
+    twist = ("valvebiped.bip01_l_ulna", "valvebiped.bip01_l_wrist")
+    arms_path = arm_fixture(fs, "arms_twist", arm_bones, arm_idx, extra_bones=twist)
+    w_bones, w_idx = arm_bone_table(include_fingers=False)
+    weapon_path = weapon_fixture(fs, "weapon", w_bones, w_idx)
+    _w, arms = viewmodels.load_viewmodel_parts(fs, weapon_path, arms_path,
+                                                weapon_tris=10000, arms_tris=10000)
+    check(arms is not None, "arms with twist bones load")
+    used = {b for mesh in arms.meshes for b in mesh.bones}
+    forearm = w_idx["valvebiped.bip01_l_forearm"]
+    for name in twist:
+        ab = arm_idx[name]
+        check(ab in used, f"{name} geometry is present")
+        check(arms.bone_map[ab] == forearm,
+              f"{name} follows the matched forearm when the weapon skeleton lacks it")
+    check(all(arms.bone_map[b] >= 0 for b in used), "every used arm bone has a weapon match")
+
+
 def test_pose_and_no_unposed_vertices():
     fs = MemoryFS()
     arm_bones, arm_idx = arm_bone_table()
@@ -206,6 +226,7 @@ def main():
     tests = [
         test_finest_fingered_lod_and_hand_floor,
         test_role_budgets_and_merge_map,
+        test_twist_bones_follow_forearm,
         test_pose_and_no_unposed_vertices,
         test_missing_hand_or_bone_is_an_error,
         test_invalid_bind_matrix_is_rejected,
