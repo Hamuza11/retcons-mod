@@ -2489,7 +2489,7 @@ void npcs_draw(Map *m, const Camera *cam) {
 #endif
     sceGuEnable(GU_CULL_FACE);
     sceGuFrontFace(GU_CCW);
-    sceGuTexFilter(GU_LINEAR_MIPMAP_LINEAR, GU_LINEAR);
+    sceGuTexFilter(GU_NEAREST_MIPMAP_NEAREST, GU_NEAREST);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
     sceGuTexScale(1.0f, 1.0f);
     sceGuTexOffset(0.0f, 0.0f);

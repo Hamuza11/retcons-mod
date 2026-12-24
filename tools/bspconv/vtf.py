@@ -31,12 +31,16 @@ FMT_UVWQ8888 = 23
 FMT_RGBA16161616F = 24
 FMT_RGBA16161616 = 25
 FMT_UVLX8888 = 26
+FMT_R32F = 27
+FMT_RGB323232F = 28
+FMT_RGBA32323232F = 29
 
 _BPP = {
     FMT_RGBA8888: 4, FMT_ABGR8888: 4, FMT_RGB888: 3, FMT_BGR888: 3, FMT_RGB565: 2, FMT_I8: 1, FMT_IA88: 2,
     FMT_A8: 1, FMT_RGB888_BLUESCREEN: 3, FMT_BGR888_BLUESCREEN: 3, FMT_ARGB8888: 4, FMT_BGRA8888: 4,
     FMT_BGRX8888: 4, FMT_BGR565: 2, FMT_BGRX5551: 2, FMT_BGRA4444: 2, FMT_BGRA5551: 2, FMT_UV88: 2,
     FMT_UVWQ8888: 4, FMT_RGBA16161616F: 8, FMT_RGBA16161616: 8, FMT_UVLX8888: 4,
+    FMT_R32F: 4, FMT_RGB323232F: 12, FMT_RGBA32323232F: 16,
 }
 _DXT_BLOCK = {FMT_DXT1: 8, FMT_DXT1_ONEBITALPHA: 8, FMT_DXT3: 16, FMT_DXT5: 16}
 
@@ -159,6 +163,18 @@ def _decode(fmt, raw, w, h):
     if fmt == FMT_RGBA16161616:
         a = np.frombuffer(raw, dtype="<u2").reshape(h, w, 4).astype(np.float32) / 257.0
         return Image.fromarray(np.clip(np.rint(a), 0, 255).astype(np.uint8), "RGBA")
+    if fmt == FMT_RGBA16161616F:
+        f = np.frombuffer(raw, dtype="<f2").reshape(h, w, 4).astype(np.float32)
+        return _float_rgba(f)
+    if fmt == FMT_R32F:
+        f = np.frombuffer(raw, dtype="<f4").reshape(h, w, 1).astype(np.float32)
+        return _float_rgba(np.repeat(f, 3, axis=2))
+    if fmt == FMT_RGB323232F:
+        f = np.frombuffer(raw, dtype="<f4").reshape(h, w, 3).astype(np.float32)
+        return _float_rgba(f)
+    if fmt == FMT_RGBA32323232F:
+        f = np.frombuffer(raw, dtype="<f4").reshape(h, w, 4).astype(np.float32)
+        return _float_rgba(f)
 
     px = np.frombuffer(raw, dtype="<u2").reshape(h, w).astype(np.uint32)
     if fmt in (FMT_RGB565, FMT_BGR565):
@@ -180,11 +196,22 @@ def _decode(fmt, raw, w, h):
         r = ((px >> 8) & 15) * 17
         a = ((px >> 12) & 15) * 17
         return _from_channels(r, g, b, a)
-    if fmt == FMT_RGBA16161616F:
-        f = np.frombuffer(raw, dtype="<f2").reshape(h, w, 4).astype(np.float32)
-        f = np.clip(f, 0.0, 1.0) ** (1.0 / 2.2) * 255.0
-        return Image.fromarray(f.astype(np.uint8), "RGBA")
     raise ValueError(f"unsupported VTF format {fmt}")
+
+
+def _float_rgba(f):
+    """Linear float colour (1, 3 or 4 channels) -> gamma-encoded RGBA; alpha stays linear."""
+    f = np.nan_to_num(np.asarray(f, dtype=np.float32), nan=0.0, posinf=1.0, neginf=0.0)
+    if f.shape[-1] == 1:
+        f = np.repeat(f, 3, axis=-1)
+    rgb = np.clip(f[..., :3], 0.0, 1.0) ** (1.0 / 2.2) * 255.0
+    out = np.empty(rgb.shape[:-1] + (4,), dtype=np.uint8)
+    out[..., :3] = np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+    if f.shape[-1] >= 4:
+        out[..., 3] = np.clip(np.rint(np.clip(f[..., 3], 0.0, 1.0) * 255.0), 0, 255).astype(np.uint8)
+    else:
+        out[..., 3] = 255
+    return Image.fromarray(out, "RGBA")
 
 
 def _from_channels(r, g, b, a):

@@ -110,6 +110,28 @@ def _parse_alpha(value):
         return 1.0
 
 
+def _clean_texture(value):
+    """VTF path under materials/, with stray materials/ prefix, doubled slashes and .vtf removed."""
+    parts = [p for p in value.strip().lower().replace("\\", "/").split("/") if p and p != "."]
+    if parts and parts[0] == "materials":
+        parts = parts[1:]
+    if parts and parts[-1].endswith(".vtf"):
+        parts[-1] = parts[-1][:-4]
+    return "/".join(parts)
+
+
+def _vmt_path(value):
+    """A VMT path for GameFS.read, accepting includes with or without materials/ and .vmt."""
+    parts = [p for p in value.strip().replace("\\", "/").split("/") if p and p != "."]
+    if not parts:
+        return ""
+    if parts[0].lower() != "materials":
+        parts.insert(0, "materials")
+    if not parts[-1].lower().endswith(".vmt"):
+        parts[-1] += ".vmt"
+    return "/".join(parts)
+
+
 class MaterialLoader:
     def __init__(self, fs):
         self.fs = fs
@@ -126,8 +148,8 @@ class MaterialLoader:
         if not isinstance(params, dict):
             return shader, {}
         if shader == "patch":
-            inc = params.get("include", "")
-            base_shader, base = self._load_vmt(inc, depth + 1)
+            inc = _vmt_path(params.get("include", "")) if isinstance(params.get("include"), str) else ""
+            base_shader, base = self._load_vmt(inc, depth + 1) if inc else (None, None)
             if base is None:
                 return None, None
             merged = dict(base)
@@ -180,10 +202,8 @@ class MaterialLoader:
             m.shader = (shader or "").lower()
             m.params = flat
             bt = flat.get("$basetexture")
-            if isinstance(bt, str) and bt:
-                m.base_texture = bt.lower().replace("\\", "/")
-                if m.base_texture.endswith(".vtf"):
-                    m.base_texture = m.base_texture[:-4]
+            if isinstance(bt, str) and bt.strip():
+                m.base_texture = _clean_texture(bt) or None
             m.alphatest = _truthy(flat.get("$alphatest"))
             m.translucent = _truthy(flat.get("$translucent"))
             m.nocull = _truthy(flat.get("$nocull"))

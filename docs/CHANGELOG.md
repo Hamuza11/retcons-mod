@@ -105,10 +105,17 @@ another protocol don't show up in Join Game or Online Servers.
   Rebuild the sounds to get `PSN2`; `GAME_DATA_VERSION` is unchanged.
 - **Better converter quality:** textures get palette refinement for closer colours; VMT patches follow
   Source's `insert`/`replace` rules and apply `$color`/`$color2` tint and `$alpha`; more VTF formats decode
-  (UV88, UVWQ8888, UVLX8888, RGBA16161616); sounds use anti-aliased resampling and cubic interpolation and
-  read extensible and 32-bit float WAV files. Simplified models use optimal QEM vertex placement and
-  protect UV, normal and bone seams. Model budgets are props 800, map props 500, NPCs 1000 and first-person
-  weapons 800 triangles. Rebuild assets to get these; formats are unchanged.
+  (UV88, UVWQ8888, UVLX8888, RGBA16161616, RGBA16161616F, R32F, RGB323232F, RGBA32323232F), and float
+  alpha stays linear. Alpha textures map all fully transparent pixels to one palette entry and resize
+  mips with premultiplied alpha, so hidden colours do not bleed into edges. VMT patch includes work
+  with or without `materials/` and `.vmt`, and base textures ignore a stray `materials/` prefix. Sounds
+  use anti-aliased resampling and cubic interpolation and read extensible, 24-bit, 32-bit PCM and
+  64-bit float WAV files. Simplified models use optimal QEM vertex placement and protect UV, normal and
+  bone seams. Model budgets are props 800, map props 500, NPCs 1000 and first-person weapons 800 triangles.
+  Rebuild assets to get these; formats are unchanged.
+- **Sharp textures:** the map, prop, NPC, first-person weapon and sky passes use nearest texel and
+  nearest mip sampling. This turns off bilinear texture filtering, so textures stay crisp. UI icons and
+  thumbnails still use smooth filtering. No asset rebuild is needed.
 - **Compatibility:** the 1.18.0 engine reads raw, `RPKZ` and `RPKX` data; older engines cannot read
   `RPKX`, so keep a copy of old data if you may go back to a pre-1.18.0 engine. Game data version is now
   3; 1.18.0 releases tell PSPs with older data to update their data on the PC.
@@ -116,8 +123,9 @@ another protocol don't show up in Join Game or Online Servers.
   upgrades, the budget fitter and the C decoders for both formats (with short reads and damaged files).
   `python3 tools/tests/test_ram.py` compiles the sound, thumbnail, HUD, map and collision code for the
   PC and checks the sound cache clear, thumbnail unload and reload, HUD canvas growth, VRAM texture
-  packing and the brush stamp wrap. `tools/tests/make_smoke_data.py` writes `RPKX`/`PXI2`/`PTH2`
-  synthetic data.
+  packing and the brush stamp wrap. `python3 tools/tests/test_converter.py` checks alpha palettes and
+  mip resizing, float VTF formats, 24/32-bit PCM WAV sounds and VMT path handling.
+  `tools/tests/make_smoke_data.py` writes `RPKX`/`PXI2`/`PTH2` synthetic data.
 - Network protocol remains 15; 1.18.0 plays with 1.12.0–1.17.0.
 
 ## 1.17.0

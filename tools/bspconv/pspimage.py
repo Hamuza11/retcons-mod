@@ -71,21 +71,58 @@ def _refine_palette(pixels, palette, iterations=3):
     return np.clip(np.rint(pal), 0, 255).astype(np.uint8)
 
 
+def _resize_rgba(img, size, resample):
+    """RGBA resize with premultiplied alpha, so hidden colours in transparent pixels do not bleed
+    into edges or lower mip levels. Opaque images take Pillow's faster RGB resize."""
+    src = img.convert("RGBA")
+    if src.size == size:
+        return src
+    arr = np.asarray(src, dtype=np.uint8)
+    if arr[..., 3].min() == 255:
+        return src.convert("RGB").resize(size, resample).convert("RGBA")
+    return _resize_alpha(arr.astype(np.float32), size, resample)
+
+
+def _resize_alpha(arr, size, resample):
+    """Resize a float RGBA array with premultiplied RGB, then convert back to 8-bit RGBA."""
+    alpha = arr[..., 3]
+    a_img = Image.fromarray(np.ascontiguousarray(alpha))
+    a_out = np.clip(np.asarray(a_img.resize(size, resample), dtype=np.float32), 0.0, 255.0)
+    out = np.empty((size[1], size[0], 4), dtype=np.uint8)
+    scale = alpha / 255.0
+    for c in range(3):
+        pre = arr[..., c] * scale
+        ch = Image.fromarray(np.ascontiguousarray(pre))
+        pre_out = np.asarray(ch.resize(size, resample), dtype=np.float32)
+        rgb = np.divide(pre_out * 255.0, a_out, out=np.zeros_like(a_out), where=a_out > 1e-4)
+        out[..., c] = np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+    out[..., 3] = np.clip(np.rint(a_out), 0, 255).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
 def convert(img, max_dim, keep_alpha, max_levels=MAX_LEVELS):
     """RGBA PIL image -> PspTexture no larger than max_dim, with power-of-two sides."""
     w = max(MIN_W, min(max_dim, _pow2_floor(img.width)))
     h = max(MIN_H, min(max_dim, _pow2_floor(img.height)))
-    base = img.convert("RGBA")
-    if base.size != (w, h):
-        base = base.resize((w, h), Image.Resampling.LANCZOS)
-    if not keep_alpha:
+    src = img.convert("RGBA")
+    if keep_alpha:
+        base = _resize_rgba(src, (w, h), Image.Resampling.LANCZOS)
+    else:
         # Source often hides specular masks in alpha. Drop it so opaque surfaces stay opaque.
-        base.putalpha(255)
+        base = src.convert("RGB")
+        if base.size != (w, h):
+            base = base.resize((w, h), Image.Resampling.LANCZOS)
+        base = base.convert("RGBA")
 
     if keep_alpha:
-        q = base.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+        # Fully transparent pixels often carry random hidden RGB. Make them identical so they use
+        # one palette entry instead of wasting dozens on colours that are never seen.
+        pixels = np.array(base, dtype=np.uint8)
+        pixels[pixels[..., 3] == 0, :3] = 0
+        clean = Image.fromarray(pixels, "RGBA")
+        q = clean.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
         pal = np.array(q.getpalette("RGBA"), dtype=np.uint8).reshape(-1, 4)[:256]
-        flat = np.asarray(base).reshape(-1, 4)
+        flat = pixels.reshape(-1, 4)
         pal = _refine_palette(flat, pal)
         idx = _nearest(flat, pal).reshape(h, w)
     else:
@@ -104,7 +141,7 @@ def convert(img, max_dim, keep_alpha, max_levels=MAX_LEVELS):
     lw, lh = w, h
     while len(levels) < max_levels and lw // 2 >= MIN_W and lh // 2 >= MIN_H:
         lw, lh = lw // 2, lh // 2
-        small = base.resize((lw, lh), Image.Resampling.BOX)
+        small = _resize_rgba(base, (lw, lh), Image.Resampling.BOX)
         idx = _nearest(np.array(small, dtype=np.uint8).reshape(-1, 4), clut).reshape(lh, lw)
         levels.append(swizzle(idx))
     return PspTexture(w, h, clut.tobytes(), levels)

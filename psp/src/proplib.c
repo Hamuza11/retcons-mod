@@ -96,7 +96,7 @@ void proplib_begin(void) {
     gfx_flash_lit_begin();
     sceGuEnable(GU_CULL_FACE);
     sceGuFrontFace(GU_CCW);
-    sceGuTexFilter(GU_LINEAR_MIPMAP_LINEAR, GU_LINEAR);
+    sceGuTexFilter(GU_NEAREST_MIPMAP_NEAREST, GU_NEAREST);
     sceGuTexLevelMode(GU_TEXTURE_AUTO, 0.0f);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
     sceGuAlphaFunc(GU_GREATER, 0x80, 0xFF);

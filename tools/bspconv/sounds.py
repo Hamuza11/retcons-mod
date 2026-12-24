@@ -109,6 +109,16 @@ def decode_wav(data):
             s = np.frombuffer(pcm[: len(pcm) // (2 * channels) * 2 * channels], dtype="<i2").astype(np.float32) / 32768.0
         elif bits == 8:
             s = (np.frombuffer(pcm, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+        elif bits == 24:
+            n = len(pcm) // (3 * channels)
+            raw = np.frombuffer(pcm, dtype=np.uint8, count=n * 3 * channels).reshape(-1, 3)
+            v = raw[:, 0].astype(np.int32) | (raw[:, 1].astype(np.int32) << 8) | (raw[:, 2].astype(np.int32) << 16)
+            v = np.where(v >= 0x800000, v - 0x1000000, v)
+            s = v.astype(np.float32) / 8388608.0
+        elif bits == 32:
+            n = len(pcm) // (4 * channels)
+            s = np.frombuffer(pcm, dtype="<i4", count=n * channels).astype(np.float64) / 2147483648.0
+            s = s.astype(np.float32)
         else:
             return None
         s = s[: len(s) // channels * channels].reshape(-1, channels)
@@ -118,9 +128,11 @@ def decode_wav(data):
             ncoef = struct.unpack_from("<H", fmt, 20)[0]
             coefs = [struct.unpack_from("<hh", fmt, 22 + 4 * i) for i in range(ncoef)]
         s = _decode_msadpcm(pcm, channels, block_align, coefs) / 32768.0
-    elif tag == 3 and bits == 32:  # IEEE float WAV
-        s = np.frombuffer(pcm[: len(pcm) // (4 * channels) * 4 * channels], dtype="<f4").astype(np.float32)
-        s = s.reshape(-1, channels)
+    elif tag == 3 and bits in (32, 64):  # IEEE float WAV
+        width = bits // 8
+        n = len(pcm) // (width * channels)
+        s = np.frombuffer(pcm, dtype="<f4" if bits == 32 else "<f8", count=n * channels).astype(np.float32)
+        s = np.nan_to_num(s, nan=0.0, posinf=1.0, neginf=-1.0).reshape(-1, channels)
     else:
         return None
     return s.mean(axis=1), rate
@@ -215,6 +227,7 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print):
             s = resample(s, src_rate, rate >> shift)
             if shift:
                 s = s[: int((ALERT_MAX_SECONDS if name.endswith("_alert") else VOICE_MAX_SECONDS) * (rate >> shift))]
+            s = np.nan_to_num(s, nan=0.0, posinf=1.0, neginf=-1.0)
             peak = float(np.abs(s).max()) if len(s) else 0.0
             if peak > 1.0:
                 s = s / peak
