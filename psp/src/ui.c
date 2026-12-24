@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <malloc.h>
 #include <pspgu.h>
 #include <pspkernel.h>
 #include <stdarg.h>
@@ -123,7 +124,9 @@ static struct {
     int thumb; // -1 = free
     unsigned int last_used;
 } g_thumb_slot[THUMB_SLOTS];
-static unsigned char __attribute__((aligned(64))) g_thumb_data[THUMB_SLOTS][THUMB_BYTES];
+// Allocated while the map browser or a loading screen needs thumbnails. Freeing it before the game
+// loads its map gives that ~122 KB back to the map and gameplay.
+static unsigned char *g_thumb_data;
 static unsigned int g_ui_frame = 1, g_thumb_loads;
 
 static void thumbs_load(void) {
@@ -159,12 +162,26 @@ static void thumbs_load(void) {
     }
 }
 
+void ui_thumbs_unload(void) {
+    free(g_thumb_data);
+    g_thumb_data = NULL;
+    for (int s = 0; s < THUMB_SLOTS; s++) {
+        g_thumb_slot[s].thumb = -1;
+        g_thumb_slot[s].last_used = 0;
+    }
+    g_thumb_loads = 0;
+}
+
 int ui_map_thumb(const char *map, float x, float y, float w, float h) {
     int t = -1;
     for (int i = 0; i < g_num_thumbs && t < 0; i++) {
         if (strncmp(g_thumbs[i].map, map, sizeof(g_thumbs[i].map)) == 0) t = i;
     }
     if (t < 0) return 0;
+    if (!g_thumb_data) {
+        g_thumb_data = memalign(64, (size_t)THUMB_SLOTS * THUMB_BYTES);
+        if (!g_thumb_data) return 0;
+    }
     int slot = -1;
     for (int s = 0; s < THUMB_SLOTS && slot < 0; s++) {
         if (g_thumb_slot[s].thumb == t) slot = s;
@@ -184,12 +201,13 @@ int ui_map_thumb(const char *map, float x, float y, float w, float h) {
         if (slot < 0) return 0;
         g_thumb_loads++;
         g_thumb_slot[slot].thumb = -1;
-        if (pak_read_range_to("data/thumbs.pak", g_thumbs[t].offset, g_thumbs[t].size, g_thumb_data[slot], THUMB_BYTES) < 0) return 0;
+        unsigned char *slot_data = g_thumb_data + (size_t)slot * THUMB_BYTES;
+        if (pak_read_range_to("data/thumbs.pak", g_thumbs[t].offset, g_thumbs[t].size, slot_data, THUMB_BYTES) < 0) return 0;
         sceKernelDcacheWritebackAll();
         g_thumb_slot[slot].thumb = t;
     }
     g_thumb_slot[slot].last_used = g_ui_frame;
-    const unsigned char *d = g_thumb_data[slot];
+    const unsigned char *d = g_thumb_data + (size_t)slot * THUMB_BYTES;
     sceGuEnable(GU_TEXTURE_2D);
     sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
     sceGuClutLoad(256 / 8, d);

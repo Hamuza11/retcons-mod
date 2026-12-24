@@ -33,8 +33,8 @@ typedef struct {
     int num_brushes;
     const uint32_t *brush_sides;
     const uint32_t *leaf_brushes;
-    uint32_t *brush_check; // per-brush stamp so a trace tests each brush once
-    uint32_t check_count;
+    uint16_t *brush_check; // per-brush stamp so a trace tests each brush once
+    uint16_t check_count;
     // Entities (see ents.h for their runtime state)
     const PmapEnt *ents;
     int num_ents;

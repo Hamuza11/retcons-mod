@@ -2,8 +2,8 @@
 
 The fitter does not touch the source folder. It copies a new folder with:
   - the UI files and support files (Lua addons, lists, configs);
-  - one copy of each core pack, preferring the low-detail file (the engine falls back to it);
-  - the low-detail version of a map when both versions exist, without the full-detail file;
+  - one copy of each core pack, preferring the `.low` file (the engine falls back to it);
+  - the `.low` version of a map when both versions exist, without the full-detail file;
   - GMod's own maps first (gm_construct, gm_flatgrass, gm_bigcity, gm_construct_13, then other gm_*);
   - extra props (low pack, index and icons) when the remaining space allows;
   - then as many other maps as fit, in maps.txt order (or alphabetical).
@@ -105,7 +105,7 @@ def _compact_thumbs_file(path):
 
 
 def _extras_entries(data_dir):
-    """The low-detail extra-prop pack, index and icons, compacted as the engine's PXIX/PXI2 expect."""
+    """The `.low` extra-prop pack, index and icons, compacted as the engine's PXIX/PXI2 expect."""
     if not os.path.isfile(os.path.join(data_dir, EXTRAS_IDX)):
         return []
     low = os.path.join(data_dir, EXTRAS_LOW)
@@ -150,7 +150,7 @@ def _extras_entries(data_dir):
 
 
 def _map_entries(data_dir, group):
-    """[(relative path, packed bytes)] for one map: low-detail files when both versions exist."""
+    """[(relative path, packed bytes)] for one map: `.low` files when both versions exist."""
     entries = []
     for kind in ("pmap", "ppak", "pnav"):
         got = group.get(kind)
@@ -204,7 +204,7 @@ def _priority(base, rank):
 def fit_data(data_dir, out_dir, budget_bytes, log=print, with_extras=False):
     """Creates out_dir with as much of the primary data as fits budget_bytes. Returns a summary dict.
 
-    Extra props from the other games are optional: pass with_extras=True to include the low-detail
+    Extra props from the other games are optional: pass with_extras=True to include the `.low`
     pack, index and icons when they fit.
     """
     _check_data_dir(data_dir)
@@ -283,7 +283,7 @@ def fit_data(data_dir, out_dir, budget_bytes, log=print, with_extras=False):
     ordered = sorted(map_groups, key=lambda b: _priority(b, rank))
     core_maps = [b for b in ordered if b in CORE_MAPS or b.startswith("gm_")]
 
-    # GMod's own maps first, each with its low-detail files only.
+    # GMod's own maps first, each with its `.low` files only.
     core_map_names = []
     for base in core_maps:
         entries = _map_entries(src, map_groups[base])
@@ -297,7 +297,7 @@ def fit_data(data_dir, out_dir, budget_bytes, log=print, with_extras=False):
         log(f"  {'GMod maps':18s} {len(core_map_names):3d} maps  {fmt_bytes(sum(_map_size(out, b) for b in core_map_names)):>9s}"
             f"  ({', '.join(core_map_names)})")
 
-    # Extra props: the low-detail pack, index and spawn icons as one optional unit.
+    # Extra props: the `.low` pack, index and spawn icons as one optional unit.
     if with_extras:
         extras_entries = _extras_entries(src)
         if extras_entries:

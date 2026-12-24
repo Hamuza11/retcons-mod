@@ -166,6 +166,8 @@ def shrink_bytes(blob):
     blob = bytes(blob)
     if is_deep_packed(blob):
         return blob
+    if len(blob) >= 4 and blob[:4] == b"PSN2":
+        return blob  # sound pack: its PCM blobs are already packed one by one for random access
     raw = unpack_bytes(blob) if is_packed(blob) else blob
     packed = pack_bytes(raw)
     return packed if len(packed) < len(blob) else blob

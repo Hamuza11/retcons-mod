@@ -6,6 +6,9 @@
 
 #include "lzma/LzmaDec.h"
 
+// Bigger input chunks mean fewer Memory Stick reads and decoder calls while packed files load.
+#define PAKZ_IO_BUF 16384
+
 static uint32_t get32(const unsigned char *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
@@ -62,7 +65,7 @@ static int unpack_zlib_read(PakzReadFn read, void *ctx, void *dst, unsigned int 
     z_stream z;
     memset(&z, 0, sizeof(z));
     if (inflateInit(&z) != Z_OK) return -1;
-    unsigned char in[4096];
+    unsigned char in[PAKZ_IO_BUF];
     unsigned char *out = dst;
     unsigned int total = 0;
     uint32_t crc = (uint32_t)crc32(0L, Z_NULL, 0);
@@ -131,10 +134,11 @@ static int unpack_lzma_read(PakzReadFn read, void *ctx, const unsigned char *pro
     st.dicBufSize = dst_size;
     LzmaDec_Init(&st);
 
-    unsigned char in[4096];
+    unsigned char in[PAKZ_IO_BUF];
     unsigned int in_left = 0, in_pos = 0;
     int eof = 0, done = 0, bad = 0;
     ELzmaStatus status = LZMA_STATUS_NOT_SPECIFIED;
+    uint32_t crc = (uint32_t)crc32(0L, Z_NULL, 0);
     while (!done && !bad) {
         if (in_left == 0 && !eof) {
             int n = read_some(read, ctx, in, sizeof(in));
@@ -146,8 +150,11 @@ static int unpack_lzma_read(PakzReadFn read, void *ctx, const unsigned char *pro
             in_pos = 0;
             in_left = (unsigned int)n;
         }
-        SizeT in_len = in_left;
+        SizeT in_len = in_left, before = st.dicPos;
         SRes res = LzmaDec_DecodeToDic(&st, dst_size, in + in_pos, &in_len, LZMA_FINISH_END, &status);
+        // CRC the bytes as they are decoded: one pass over the output instead of a second full pass.
+        if (st.dicPos > before && st.dicPos <= dst_size)
+            crc = (uint32_t)crc32(crc, (const Bytef *)dst + before, (uInt)(st.dicPos - before));
         in_pos += (unsigned int)in_len;
         in_left -= (unsigned int)in_len;
         if (res != SZ_OK) {
@@ -164,7 +171,6 @@ static int unpack_lzma_read(PakzReadFn read, void *ctx, const unsigned char *pro
     }
     LzmaDec_FreeProbs(&st, &g_lzma_alloc);
     if (!done || bad || st.dicPos != dst_size) return -1;
-    uint32_t crc = (uint32_t)crc32(0L, (const Bytef *)dst, dst_size);
     return crc == want_crc ? 0 : -1;
 }
 

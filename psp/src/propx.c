@@ -142,7 +142,6 @@ const PropLib *propx_lib(int i) {
     if (!buf) return NULL;
     char err[96];
     if (proplib_load_buffer(&g_loaded[slot].lib, buf, k_pack[g_tier], err, sizeof(err)) < 0) return NULL;
-    sceKernelDcacheWritebackAll();
     g_loaded[slot].model = i;
     g_slot_of[i] = (int16_t)slot;
     return &g_loaded[slot].lib;

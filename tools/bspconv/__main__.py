@@ -82,16 +82,19 @@ def _map_base(bsp):
 
 
 def _convert_bsp(bsp, gmod, out_dir, tier, base):
-    from .convert import convert_map
+    from .convert import convert_map, copy_low_outputs
     from .nav import nav_for_map
 
     os.makedirs(out_dir, exist_ok=True)
-    tiers = ["high", "low"] if tier == "both" else [tier]
-    for t in tiers:
-        suffix = "" if t == "high" else ".low"
+    if tier == "both":
+        print(f"{base} [high]")
+        convert_map(bsp, gmod, os.path.join(out_dir, f"{base}.pmap"), "high")
+        copy_low_outputs(out_dir, base)
+    else:
+        suffix = "" if tier == "high" else ".low"
         out = os.path.join(out_dir, f"{base}{suffix}.pmap")
-        print(f"{base} [{t}]")
-        convert_map(bsp, gmod, out, t)
+        print(f"{base} [{tier}]")
+        convert_map(bsp, gmod, out, tier)
     print(nav_for_map(bsp, out_dir))
 
 
@@ -217,13 +220,21 @@ def cmd_props(args):
 
     os.makedirs(args.out, exist_ok=True)
     plist = read_prop_list(args.list)
-    tiers = ["high", "low"] if args.tier == "both" else [args.tier]
+    if args.tier == "both":
+        tiers = ["high"]
+    else:
+        tiers = [args.tier]
     for t in tiers:
         suffix = "" if t == "high" else ".low"
         print(f"props [{t}]")
         # TF2's weapons (what its mercenaries hold) come from TF2, searched only after GMod's own files
         fs = GameFS(args.gmod, fallback_dirs=[game_dir(d) for d in GAME_DIRS["tf"]])
-        build_pack(plist, args.gmod, os.path.join(args.out, f"props{suffix}.ppak"), t, fs=fs)
+        out = os.path.join(args.out, f"props{suffix}.ppak")
+        build_pack(plist, args.gmod, out, t, fs=fs)
+    if args.tier == "both":
+        import shutil
+
+        shutil.copyfile(os.path.join(args.out, "props.ppak"), os.path.join(args.out, "props.low.ppak"))
 
 
 def cmd_sounds(args):
@@ -231,13 +242,15 @@ def cmd_sounds(args):
 
     os.makedirs(args.out, exist_ok=True)
     slist = read_sound_list(args.list)
-    # Full detail matches the PSP's 44.1 kHz output; the 32MB PSP-1000 gets a smaller pack
-    for tier, rate in (("high", 44100), ("low", 16000)):
-        if args.tier not in (tier, "both"):
-            continue
+    # Both detail levels use the PSP's full 44.1 kHz output.
+    for tier in (("high",) if args.tier == "both" else (args.tier,)):
         suffix = "" if tier == "high" else ".low"
         print(f"sounds [{tier}]")
-        build_pack(slist, args.gmod, os.path.join(args.out, f"sounds{suffix}.psnd"), rate)
+        build_pack(slist, args.gmod, os.path.join(args.out, f"sounds{suffix}.psnd"), 44100)
+    if args.tier == "both":
+        import shutil
+
+        shutil.copyfile(os.path.join(args.out, "sounds.psnd"), os.path.join(args.out, "sounds.low.psnd"))
 
 
 def cmd_npcs(args):
@@ -245,16 +258,24 @@ def cmd_npcs(args):
 
     os.makedirs(args.out, exist_ok=True)
     nlist = read_npc_list(args.list)
-    for t in (["high", "low", "ps2"] if args.tier == "both" else [args.tier]):
+    tiers = ["high", "low", "ps2"] if args.tier == "both" else [args.tier]
+    if args.tier == "both":
+        tiers = ["high", "ps2"]
+    for t in tiers:
         print(f"npcs [{t}]")
         build_npcs(nlist, args.gmod, os.path.join(args.out, f"npcs{'' if t == 'high' else '.' + t}.pnpc"), t)
+    if args.tier == "both":
+        import shutil
+
+        shutil.copyfile(os.path.join(args.out, "npcs.pnpc"), os.path.join(args.out, "npcs.low.pnpc"))
 
 
 def cmd_vmodels(args):
     from .vmbuild import build_from_list
 
     os.makedirs(args.out, exist_ok=True)
-    build_from_list(args.list, args.gmod, args.out, ["high", "low"] if args.tier == "both" else [args.tier])
+    tiers = ["high", "low"] if args.tier == "both" else [args.tier]
+    build_from_list(args.list, args.gmod, args.out, tiers)
 
 
 def cmd_extras(args):
@@ -427,7 +448,7 @@ def main(argv=None):
     pfit.add_argument("--data", default="../psp/data")
     pfit.add_argument("--out", required=True, help="new folder to write (must not exist or be empty)")
     pfit.add_argument("--budget-mb", type=float, default=128.0, help="size limit in MB (default 128)")
-    pfit.add_argument("--with-extras", action="store_true", help="include the low-detail extra-prop pack when it fits")
+    pfit.add_argument("--with-extras", action="store_true", help="include the extra-prop pack when it fits")
     pfit.set_defaults(func=cmd_fitdata)
 
     args = p.parse_args(raw_argv)

@@ -3,10 +3,12 @@
 It handles PCM (8/16-bit) and Microsoft ADPCM, which most HL2/GMod sounds use, and MP3 (TF2's voice lines)
 through mpg123 if it's installed (sudo apt install mpg123).
 A path can name the game it's from: "tf:sound/vo/scout_painsharp01.mp3" is looked for in TF2's files.
-Layout matches psp/src/audio.c: a sectioned container (see pmap.py) holding:
-  "SNDS": {char name[24]; u32 first_sample; u32 num_samples; u32 flags} per sound: flags bit 0 loops,
-          bits 8-11 n: stored at the pack's rate / 2^n (NPC voices, named vo_*)
-  "PCM ": int16 samples for all sounds, back to back
+Layout matches psp/src/audio.c (PSN2, version 1):
+  offset 0  "PSN2", version, sound count, pack rate, entries offset, data offset, 0, 0 (8 x u32)
+  entries   count x {char name[24]; u32 blob offset, stored size, sample count, flags} (40 bytes)
+  data      one packed (RPKX/RPKZ) or raw int16 PCM blob per sound, 16-byte aligned
+Flags bit 0 loops; bits 8-11 n: stored at the pack's rate / 2^n (NPC voices, named vo_*).
+The engine keeps only the small index in RAM and reads each sound when it first plays.
 """
 
 import os
@@ -17,12 +19,12 @@ import tempfile
 
 import numpy as np
 
-from .pakpack import size_change
-from .pmap import PmapWriter
+from .pakpack import pack_bytes, size_change
 from .vpk import GameFS
 
-PSND_MAGIC = b"PSND"
-PSND_VERSION = 1
+PSN2_MAGIC = b"PSN2"
+PSN2_VERSION = 1
+PSN2_HEADER = 32
 VOICE_MAX_SECONDS = 1.0
 ALERT_MAX_SECONDS = 1.8  # battle cries are longer (TF2's "Incoming!")
 
@@ -184,10 +186,8 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print):
     from .steam import game_dir
 
     fss = {"": GameFS(gmod_root)}
-    entries = bytearray()
-    pcm = []
+    sounds = []
     total = 0
-    count = 0
     no_mp3 = 0
     for name, loop, paths in sound_list:
         for vi, path in enumerate(paths):
@@ -220,17 +220,31 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print):
                 s = s / peak
             i16 = np.clip(s * 32767.0, -32768, 32767).astype("<i2")
             # Variants share a name and are told apart by index at runtime ("impact_wood" #0..n).
-            entries += struct.pack("<24s3I", name.encode()[:23], total, len(i16), loop | (shift << 8))
-            pcm.append(i16.tobytes())
+            sounds.append((name.encode()[:23], loop | (shift << 8), i16.tobytes()))
             total += len(i16)
-            count += 1
     if no_mp3:
         log(f"  skipped {no_mp3} MP3 sounds: install mpg123 to include them (sudo apt install mpg123)")
-    w = PmapWriter(PSND_MAGIC, PSND_VERSION)
-    w.add("SNDS", entries, count)
-
-    w.add("PCM ", b"".join(pcm), total)
-    w.add("RATE", struct.pack("<I", rate), 1)
-    w.write(out_path)
+    count = len(sounds)
+    data_ofs = (PSN2_HEADER + count * 40 + 15) & ~15
+    entries = bytearray()
+    blobs = bytearray()
+    ofs = data_ofs
+    for name, flags, pcm_bytes in sounds:
+        blob = pack_bytes(pcm_bytes)
+        entries += struct.pack("<24s4I", name, ofs, len(blob), len(pcm_bytes) // 2, flags)
+        blobs += blob
+        pad = (-(ofs + len(blob))) & 15
+        blobs += b"\0" * pad
+        ofs += len(blob) + pad
+    out = bytearray(data_ofs)
+    struct.pack_into("<4s7I", out, 0, PSN2_MAGIC, PSN2_VERSION, count, rate, PSN2_HEADER, data_ofs, 0, 0)
+    out[PSN2_HEADER : PSN2_HEADER + len(entries)] = entries
+    out += blobs
+    stored = len(out)
+    tmp = out_path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(out)
+    os.replace(tmp, out_path)
+    raw_size = PSN2_HEADER + count * 40 + total * 2
     log(f"  wrote {out_path}: {count} sounds, {total} samples at {rate} Hz (voices lower), "
-        f"{size_change(w.raw_size, w.stored_size)}")
+        f"{size_change(raw_size, stored)}")

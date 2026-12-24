@@ -29,6 +29,8 @@ int ui_image_bind(int id, float *u, float *v);
 // A map's thumbnail (data/thumbs.pak), read from disc while it's shown: 0 if the map has none or
 // it isn't in yet (a couple are read per frame)
 int ui_map_thumb(const char *map, float x, float y, float w, float h);
+// Frees the thumbnail slots (between the menu/loading screen and the game map)
+void ui_thumbs_unload(void);
 
 float ui_text_width(int font, const char *s);
 int ui_line_height(int font);

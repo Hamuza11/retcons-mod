@@ -13,7 +13,8 @@
 //
 // The unpacked bytes are exactly the file the engine read before packing. RPKX decodes straight
 // into the destination buffer, which is also used as the LZMA dictionary: peak RAM is the
-// unpacked size plus a 4 KB input buffer and about 20 KB of probability tables.
+// unpacked size plus a 16 KB input buffer and about 20 KB of probability tables. The CRC-32 is
+// checked while decoding, so the output is only written once.
 
 #define PAKZ_MAGIC "RPKZ"
 #define PAKZ_HEADER_SIZE 16

@@ -6,6 +6,8 @@
 
 int audio_init(void);
 void audio_shutdown(void);
+// Free cached sound PCM (except sounds still playing) before a map loads
+void audio_cache_clear(void);
 
 // Sound id by name, or -1. Names with several variants pick one at random when played.
 int snd_find(const char *name);

@@ -219,6 +219,10 @@ void cm_trace(Map *m, vec3 start, vec3 end, vec3 mins, vec3 maxs, unsigned int m
         vec3 c = v3_scale(v3_add(mins, maxs), 0.5f);
         TreeWork t = {&w, m, v3_scale(v3_sub(maxs, mins), 0.5f)};
         m->check_count++;
+        if (m->check_count == 0) { // 16-bit stamp wrapped: clear once and start again
+            memset(m->brush_check, 0, (size_t)m->num_brushes * sizeof(uint16_t));
+            m->check_count = 1;
+        }
         trace_tree(&t, 0, 0.0f, 1.0f, v3_add(start, c), v3_add(end, c));
     }
 

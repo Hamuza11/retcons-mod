@@ -23,6 +23,16 @@ static struct RowCache *row_cache_new(uint32_t row_words);
 
 // The GE fetches textures from VRAM much faster than from main RAM, but only ~1.2MB of VRAM is
 // left after the frame buffers. Fill it with the textures covering the most triangles.
+// Every level is padded to 16 bytes for the GE, so count the padding too and never overrun VRAM.
+static unsigned int texture_span(const PmapTexture *tx) {
+    unsigned int need = 1024;
+    for (int l = 0; l < tx->levels; l++) {
+        unsigned int sz = (unsigned int)(tx->width >> l) * (unsigned int)(tx->height >> l);
+        need += (sz + 15u) & ~15u;
+    }
+    return need;
+}
+
 static void cache_textures_in_vram(Map *m) {
     int n = m->num_textures;
     unsigned int *usage = calloc(n > 0 ? n : 1, sizeof(unsigned int));
@@ -42,16 +52,15 @@ static void cache_textures_in_vram(Map *m) {
         }
         order[j + 1] = k;
     }
-    unsigned int ofs = gfx_vram_free_offset();
+    unsigned int ofs = (gfx_vram_free_offset() + 15u) & ~15u;
     unsigned char *vram_cpu = (unsigned char *)(0x40000000u | (uintptr_t)sceGeEdramGetAddr()); // uncached
     unsigned char *vram_ge = (unsigned char *)sceGeEdramGetAddr();
     for (int oi = 0; oi < n; oi++) {
         int t = order[oi];
         if (!usage[t]) break;
         const PmapTexture *tx = &m->textures[t];
-        unsigned int need = 1024;
-        for (int l = 0; l < tx->levels; l++) need += (unsigned int)(tx->width >> l) * (unsigned int)(tx->height >> l);
-        if (ofs + need > GFX_VRAM_SIZE) continue; // try smaller ones
+        unsigned int need = texture_span(tx);
+        if (ofs > GFX_VRAM_SIZE || need > GFX_VRAM_SIZE - ofs) continue; // try smaller ones
         memcpy(vram_cpu + ofs, m->texref[t].clut, 1024);
         m->texref[t].clut = vram_ge + ofs;
         ofs += 1024;
@@ -166,7 +175,7 @@ int map_load(Map *m, const char *name, char *err, int err_len) {
     memset(m->style_switch, 1, sizeof(m->style_switch));
     memset(m->style_applied, 0, sizeof(m->style_applied)); // the file's colours have every extra style off
 
-    m->brush_check = calloc(m->num_brushes > 0 ? m->num_brushes : 1, sizeof(uint32_t));
+    m->brush_check = calloc(m->num_brushes > 0 ? m->num_brushes : 1, sizeof(uint16_t));
     m->texref = calloc(m->num_textures > 0 ? m->num_textures : 1, sizeof(TexRef));
     if (m->pvsz) m->pvs_cache = row_cache_new(m->info->pvs_row_words);
     if (m->spvsz) m->spvs_cache = row_cache_new(m->info->sprp_row_words);

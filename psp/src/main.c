@@ -135,6 +135,7 @@ static void draw_loading(const char *name) {
 }
 
 static void open_menu(void) {
+    audio_cache_clear(); // the menu's background map can use the sound cache's RAM
     draw_loading(NULL); // menu_open loads the background map
     menu_open();
 }
@@ -142,6 +143,8 @@ static void open_menu(void) {
 static int start_game(const char *name, char *status, int status_len) {
     menu_close(); // free the background map first, the 32MB model needs the room
     draw_loading(name);
+    ui_thumbs_unload(); // the loading screen is done with thumbnails: give their RAM to the map
+    audio_cache_clear(); // and the sound cache's RAM too
     if (game_start(name, status, status_len) == 0) return 1;
     open_menu();
     return 0;

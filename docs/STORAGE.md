@@ -6,22 +6,50 @@ still reads raw files, 1.17.0 `RPKZ` files and the new `RPKX` files. Data from 1
 be upgraded in place without converting the maps again.
 
 The `fitdata` command builds a new, playable data folder that fits a size budget (128 MB by
-default). It uses low-detail files, keeps the primary packs and as many maps as fit, and repacks
-them with LZMA. Lossless compression alone cannot fit all 2.85 GB of full-detail data into 128 MB;
-`fitdata` decides what to keep and reports what it leaves out. Real results depend on your data:
-run `storage` on the fitted folder to see its exact size.
+default). It uses the `.low` files when present, keeps the primary packs and as many maps as fit, and
+repacks them with LZMA. Lossless compression alone cannot fit all 2.85 GB of full-detail data into
+128 MB; `fitdata` decides what to keep and reports what it leaves out. Real results depend on your
+data: run `storage` on the fitted folder to see its exact size.
 
 ## What is compressed
 
 | Data | Files | How |
 |---|---|---|
-| Maps, map prop packs, prop packs, NPCs, sounds, viewmodels, node graphs, UI | `.pmap`, maps' own `.ppak`, `props.ppak`/`props.low.ppak`, `npcs*.pnpc`, `sounds*.psnd`, `vmodels*.pvmd`, `.pnav`, `ui.pak` | The whole file is one `RPKX` container (or `RPKZ`, or raw, whichever is smallest) |
+| Maps, map prop packs, prop packs, NPCs, viewmodels, node graphs, UI | `.pmap`, maps' own `.ppak`, `props.ppak`/`props.low.ppak`, `npcs*.pnpc`, `vmodels*.pvmd`, `.pnav`, `ui.pak` | The whole file is one `RPKX` container (or `RPKZ`, or raw, whichever is smallest) |
+| Sounds | `sounds.psnd`, `sounds.low.psnd` (`PSN2`) | Raw name/offset/size table, then a packed (or raw) PCM blob per sound, read on demand |
 | Extra props' models | `props_x.ppak`, `props_x.low.ppak` + `props_x.idx` | Each model blob is packed separately, 64-byte aligned, and read on demand |
 | Extra props' spawn icons | `props_x.icons` (`PXI2`) | Raw offset/size table, then a packed (or raw) icon per model |
 | Map thumbnails | `thumbs.pak` (`PTH2`) | Raw name/offset/size table, then a packed (or raw) thumbnail per map |
 
-`props_x.idx` stays raw. The `PXI2` and `PTH2` tables also stay raw because the engine reads them
-with `pak_read_range`; only the icon and thumbnail blobs inside them are packed.
+`props_x.idx` stays raw. The `PXI2`, `PTH2` and `PSN2` tables also stay raw because the engine reads
+them with `pak_read_range`; only the icon, thumbnail and sound blobs inside them are packed.
+
+### Sound packs (`PSN2`)
+
+1.18.0 sound packs keep only the sound index in RAM. Each sound's PCM is a separate packed blob on
+the Memory Stick and is loaded the first time that sound plays.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | `PSN2` |
+| 4 | 4 | version (1) |
+| 8 | 4 | sound count |
+| 12 | 4 | sample rate in Hz |
+| 16 | 4 | entry table offset (32) |
+| 20 | 4 | data offset |
+| 24 | 8 | reserved (0) |
+
+Each entry is 40 bytes: name (24 bytes, NUL padded), blob offset from the file start, stored blob
+size, sample count, flags (0). Blobs are 16-byte aligned and use `RPKX`, `RPKZ` or raw, whichever is
+smallest. The engine reads and unpacks a blob straight into its sound cache. Active voices stay in the
+cache; the least-recently-used sounds that are not playing are dropped. The cache budget is 1 MB on
+32 MB systems (PSP-1000) and 2 MB on 64 MB systems (PSP-2000/3000); it can go over the budget for a
+moment when every loaded sound is playing. Before a map loads, the cache frees every sound that is
+not still playing, so the map can use that RAM.
+
+`pakpack.shrink_bytes`, `packdata` and `fitdata` leave `PSN2` files as they are: their blobs are
+already packed one by one. Old whole-file `PSND` sounds still load, but they load all at once into RAM;
+rebuild the sounds with the converter to get `PSN2`.
 
 ### RPKX container (LZMA)
 
@@ -43,10 +71,12 @@ smaller on a tiny blob. `psp/src/pakz.c` reads both; the LZMA decoder is the pub
 in `psp/src/lzma/`. Keep the two sides in sync.
 
 The engine decodes an `RPKX` stream straight into the destination buffer and uses that buffer as
-the LZMA dictionary: peak RAM while loading is the unpacked size plus a 4 KB input buffer and about
+the LZMA dictionary: peak RAM while loading is the unpacked size plus a 16 KB input buffer and about
 20 KB of probability tables, with no separate dictionary allocation. It checks the unpacked size,
-CRC-32 and stream end; cut or damaged files are rejected. `RPKZ` files use zlib with a 4 KB input
-buffer and the same checks.
+CRC-32 and stream end; cut or damaged files are rejected. The LZMA CRC-32 is computed while decoding,
+so the output is not read a second time. `RPKZ` files use zlib with a 16 KB input buffer and the
+same checks. Packed extra-prop blocks, icons and thumbnails stream straight from the Memory Stick
+into their destination buffers too, without a compressed copy in RAM.
 
 ### RPKZ container (zlib, 1.17.0)
 
@@ -122,36 +152,37 @@ What the fitted folder keeps, in order of priority:
 
 1. **UI and support files:** `ui.pak`, `thumbs.pak` (repacked so the `PTH2` table stays readable),
    Lua addons, lists and configs. Saves are left out. The full-detail core files are not kept when a
-   low-detail file exists.
+   `.low` file exists.
 2. **Core packs:** one copy of `props`, `npcs`, `sounds` and `vmodels`, using `props.low.ppak`,
    `npcs.low.pnpc`, `sounds.low.psnd` and `vmodels.low.pvmd` when present. If these plus the UI and
    support files need more than the budget, `fitdata` stops with an error.
 3. **GMod's maps:** `gm_construct`, `gm_flatgrass`, `gm_bigcity`, `gm_construct_13`, then other
-   `gm_*` maps. Each map uses the low-detail `.low.pmap` and `.low.ppak` when they exist, plus its
-   `.pnav` node graph.
-4. **Extra props (optional):** with `--with-extras`, the low-detail extra-prop pack, `props_x.idx`
-   and `props_x.icons` are added as one unit if they fit. The index keeps only the low-detail offsets;
+   `gm_*` maps. Each map uses the `.low.pmap` and `.low.ppak` when they exist, plus its `.pnav` node
+   graph.
+4. **Extra props (optional):** with `--with-extras`, the `.low` extra-prop pack, `props_x.idx`
+   and `props_x.icons` are added as one unit if they fit. The index keeps only the `.low` offsets;
    icons are packed inside the `PXI2` table. Without `--with-extras`, no extra-prop files are copied.
 5. **Other maps:** in `tools/maps.txt` order (then alphabetical), as many as fit. Each map is
    all-or-nothing. Maps that do not fit are listed as skipped by the report.
 
 Every selected whole file is repacked with LZMA when that makes it smaller. `props_x.low.ppak`
-blobs, icons and thumbnails are packed inside their normal layouts, not as one whole file.
+blobs, icons, thumbnails and `PSN2` sound blobs are packed inside their normal layouts, not as one
+whole file.
 
 The fitter prints the size of each part, the total on the card and how many maps were left out. Real
 sizes depend on your converted data. The uncompressed full-detail data is about 2.85 GB; the fitter
-does not make that fit in 128 MB losslessly. It keeps only low-detail files and as many maps as the
-budget allows.
+does not make that fit in 128 MB losslessly. It keeps only one copy of each file and as many maps as
+the budget allows.
 
-## Using only low-detail files
+## Using the low files
 
-The low-detail files are the PSP-1000's: lower-poly models that start from a coarser LOD (like GMod's
-Model Detail: Low), lower triangle budgets and animation rates for NPCs and first-person weapons,
-coarser map geometry, half-size textures and 16 kHz sound.
+The `.low` files now use the same full-detail settings as the full files: same models, textures, map
+geometry, animation rates, ragdoll characters and 44.1 kHz sound. They are still written separately
+so low-only folders and older data work.
 
-Full-detail files are optional: when the full-detail file of a pair is missing, the engine falls
-back to the low-detail file. To use only low-detail data (less space on the card and quicker
-copies, at PSP-1000 detail), delete the full-detail file of each pair and keep the `.low` file:
+Full files are optional: when the full file of a pair is missing, the engine falls back to the `.low`
+file. To use only the `.low` copies (less space on the card and quicker copies), delete the full file
+of each pair and keep the `.low` file:
 
 - `maps/<map>.pmap` (keep `maps/<map>.low.pmap`), and `maps/<map>.ppak` when present (keep
   `maps/<map>.low.ppak`)
@@ -160,11 +191,11 @@ copies, at PSP-1000 detail), delete the full-detail file of each pair and keep t
   `vmodels.low.pvmd`)
 
 Keep `ui.pak`, `thumbs.pak`, `props_x.idx`, `props_x.icons`, every `<map>.pnav`, and the rest of the
-`data` folder (Lua addons, saves, lists). With the full-detail files gone, any PSP model runs at low
-detail. 1.18.0 fixed the fallback for sounds (`audio.c`) and viewmodels (`vmodel.c`) on full-detail
+`data` folder (Lua addons, saves, lists). With the full files gone, any PSP model runs from the `.low`
+files. 1.18.0 fixed the fallback for sounds (`audio.c`) and viewmodels (`vmodel.c`) on full-detail
 PSPs so low-only folders work there too. This fallback was checked in PPSSPP with synthetic data for
-maps, prop packs, extra props and a fitted low-detail folder; the sound and viewmodel fallback uses
-the same fixed switch.
+maps, prop packs, extra props and a fitted folder; the sound and viewmodel fallback uses the same
+fixed switch.
 
 ## Checking a build
 
@@ -175,10 +206,15 @@ staying raw. If a C compiler with zlib is installed, it also compiles `psp/src/p
 `psp/src/lzma/LzmaDec.c` for the PC and checks that the engine decoders read Python-packed `RPKX`
 and `RPKZ` data, handle short reads and reject wrong buffer sizes, cut streams and bad CRCs.
 
+`python3 tools/tests/test_ram.py` (from the same folder) compiles the sound, thumbnail, HUD, map and
+collision code for the PC with small stand-in PSP headers. It checks the sound cache clear (keeping
+sounds that active voices use), thumbnail unload and reload, HUD canvas growth, VRAM texture packing
+and the 16-bit brush stamp wrap. It needs a C compiler and no game data.
+
 `tools/tests/make_smoke_data.py OUT_DIR --font REGULAR.ttf --font-bold BOLD.ttf` writes a small
 synthetic data folder with no Valve game data: one map, a core prop, two extra props, icons,
 thumbnails and `ui.pak`, packed as `RPKX`/`PXI2`/`PTH2`. (`--raw` writes the old formats and
-`--tier low` writes low-detail files only.) The synthetic set went from 322 KB raw to 25 KB stored
+`--tier low` writes the `.low` files only.) The synthetic set went from 322 KB raw to 25 KB stored
 with 1.18.0, against 30 KB with 1.17.0's zlib (16% smaller than 1.17.0). This tiny synthetic set is
 not representative of real maps and props. Copy `psp/EBOOT.PBP` next to `OUT_DIR` and run it in
 PPSSPP to exercise the loaders.

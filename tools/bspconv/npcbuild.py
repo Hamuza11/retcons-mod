@@ -160,7 +160,7 @@ def weapon_grip(fs, sk, palette, weapon, skin=None):
 KINDS = ["idle", "walk", "run", "attack", "death"]
 BAKE_FPS = 15.0
 MAX_FRAMES = 48  # longer animations are baked at a lower rate to fit
-GESTURE_FPS = {"high": 15.0, "low": 12.0, "ps2": 12.0}  # quick chat's gestures, shared by every character
+GESTURE_FPS = {"high": 15.0, "low": 15.0, "ps2": 12.0}  # quick chat's gestures, shared by every character
 MAX_PALETTE = 64  # skinned bones the game keeps per character (npc.c)
 # npcs.txt voice=NAME: the sounds it makes (vo_NAME_pain/_die/_alert in sounds.txt), in the order npc.c knows them
 VOICES = ["", "male", "female", "combine", "metro", "zombie", "fastzombie", "poison", "antlion", "headcrab", "guard",
@@ -169,9 +169,9 @@ VOICES = ["", "male", "female", "combine", "metro", "zombie", "fastzombie", "poi
 
 
 TIERS = {
-    "high": {"tex": 128, "max_tris": 1000, "root_lod": 0, "fps": 15.0, "max_frames": 48},
-    # PSP-1000: coarser LODs like GMod's Model Detail: Low, fewer triangles and slower, shorter animations
-    "low": {"tex": 64, "max_tris": 450, "root_lod": 2, "fps": 12.0, "max_frames": 32},
+    "high": {"tex": 128, "max_tris": 1000, "root_lod": 0, "fps": 15.0, "max_frames": 48, "ragdolls": True},
+    # The low files keep the same full-detail models, textures, budgets, animation rates and characters.
+    "low": {"tex": 128, "max_tris": 1000, "root_lod": 0, "fps": 15.0, "max_frames": 48, "ragdolls": True},
     # The PS2's: low detail, but with the ragdoll-only characters (they have no animations, so they're small)
     "ps2": {"tex": 64, "max_tris": 450, "root_lod": 2, "fps": 12.0, "max_frames": 32, "ragdolls": True},
 }
@@ -212,8 +212,8 @@ def _read_list(path):
 
 def read_npc_list(path):
     """npcs.txt, plus your own characters from npcs.local.txt beside it (not in the repo: your Workshop
-    downloads), which go in before the ragdoll-only entries: the 32MB pack leaves those out, and every
-    character before them keeps the same number in both packs (multiplayer sends them by number)."""
+    downloads), which go in before the ragdoll-only entries so every character before them keeps the
+    same number in both packs (multiplayer sends them by number)."""
     out = _read_list(path)
     local = os.path.join(os.path.dirname(os.path.abspath(path)), "npcs.local.txt")
     if os.path.exists(local):
@@ -274,7 +274,7 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
         try:
             sk = Skeleton(fs, mdl)
             # npcs.txt decimate: a model with no low LODs of its own gets simplified to the budget (edge collapse);
-            # the low-detail tier always simplifies to its budget when needed
+            # the PS2 tier always simplifies to its budget when needed
             m = load_model(fs, mdl, tier["max_tris"], skin=skin,
                            decimate="qem" if ("decimate" in opts or tier["root_lod"]) else False,
                            bodygroups={"headcrab": 1} if "headcrabs" in opts else None,
@@ -349,7 +349,7 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
         palette = {b: i for i, b in enumerate(used)}
         ragdoll_only = opts.get("ai") == "ragdoll"
         if ragdoll_only and not tier.get("ragdolls", tier_name == "high"):
-            # The 32MB PSP has no room for them. They come after every NPC in npcs.txt, so the other
+            # Only the old PS2 pack leaves them out. They come after every NPC in npcs.txt, so the other
             # characters keep the same numbers in both packs (multiplayer sends them by number)
             log(f"  skip {label} (ragdoll only: full-detail pack only)")
             continue

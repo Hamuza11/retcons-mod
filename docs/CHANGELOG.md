@@ -58,18 +58,19 @@ another protocol don't show up in Join Game or Online Servers.
   24-byte `RPKX` header (size, CRC-32, flags, LZMA properties) and a raw LZMA1 stream. `RPKZ` (zlib) is
   still written for tiny blobs where it is smaller and still read everywhere, as are raw files. On the
   engine side `psp/src/pakz.c` uses the public-domain LZMA SDK (`psp/src/lzma/`); the stream decodes into
-  the destination buffer, which is also its dictionary, so peak RAM is the unpacked size plus a 4 KB input
-  buffer and about 20 KB of tables. Size, CRC-32 and stream end are checked. Converter output uses the new
-  format by default, so rebuilding any part needs no extra step.
+  the destination buffer, which is also its dictionary, so peak RAM is the unpacked size plus a 16 KB input
+  buffer and about 20 KB of tables. Size, CRC-32 and stream end are checked, and the CRC-32 is computed
+  while decoding. Converter output uses the new format by default, so rebuilding any part needs no extra
+  step.
 - **Upgrade old data in place:** `tools/bspconv.sh packdata` now repacks data from 1.16.0 (raw) and 1.17.0
   (`RPKZ`) with `RPKX`, including whole files, `props_x*.ppak` blobs, `PXI2` icons and `PTH2` thumbnails. A
   second run still reports `0 file(s)/blob(s) compressed`. `packdata --dry-run` previews it.
 - **Fit the primary data in 128 MB:** `tools/bspconv.sh fitdata --out <new data folder> [--budget-mb 128]`
   builds a new playable data folder without changing the source. It keeps the UI, support files and one
-  copy of each core pack using the low-detail files when present; adds `gm_construct`, `gm_flatgrass`,
-  `gm_bigcity` and `gm_construct_13`, then other `gm_*` maps, then optional `--with-extras` low-detail
-  extra props, then other maps in `tools/maps.txt` order, each map all-or-nothing with its low-detail
-  files and node graph. Selected whole files are LZMA-repacked; `props_x.idx`, `PXI2` and `PTH2` keep
+  copy of each core pack using the `.low` files when present; adds `gm_construct`, `gm_flatgrass`,
+  `gm_bigcity` and `gm_construct_13`, then other `gm_*` maps, then optional `--with-extras` extra props,
+  then other maps in `tools/maps.txt` order, each map all-or-nothing with its `.low` files and node graph.
+  Selected whole files are LZMA-repacked; `props_x.idx`, `PXI2` and `PTH2` keep
   their layouts. It reports the total and the skipped maps. Lossless compression cannot fit all 2.85 GB
   of full-detail data in 128 MB; see [docs/STORAGE.md](STORAGE.md).
 - **Low-only fallback fixed:** when only low-detail data was installed, full-detail PSPs could not find
@@ -78,24 +79,45 @@ another protocol don't show up in Join Game or Online Servers.
 - **Ubuntu release scripts:** `psp/make_release.sh` and `psp/publish_release.sh` make the release and update
   folders and publish the GitHub release without PowerShell. They take `--dev`, `--update`, `--since DATE`,
   `--folder NAME`, `--max-mb N` and `--repo OWNER/REPO`; the PowerShell scripts still work on Windows.
-- **PSP-1000 detail like Model Detail: Low:** the low-detail packs now start from a coarser LOD (`root_lod=2`,
-  like Source's `r_rootlod`) for core props, map props, extra props, NPCs and first-person weapons, with
-  triangle budgets of props 300, map props 180, NPCs 450 and weapons 300 (full detail uses 800, 500, 1000 and
-  800), lower NPC and weapon animation rates and fewer frames, and coarser low-detail maps (grid 256-1024,
-  lighting error 24 to 32, skybox 128 to 64). Prop and NPC textures stay half size and sounds stay 16 kHz.
-  Rebuild the low-detail files to get it; formats and `GAME_DATA_VERSION` are unchanged.
+- **Full-quality assets everywhere:** the `.low` converter tiers now use the same full-detail settings as
+  the full ones: maps at 128 px textures with full tessellation, lighting error and sky detail; core and map
+  props at 800 and 500 triangles, LOD 0 and 128/64 px textures; NPCs at 1000 triangles, LOD 0, 15 fps and all
+  characters including ragdoll-only ones; first-person weapons at 800 triangles, LOD 0 and 20 fps; and 44.1 kHz
+  sound. Building both tiers converts once and copies the result to the `.low` names for maps (including their
+  prop packs), props, NPCs, sounds and viewmodels; `extras` builds each model once and writes it to both packs.
+  Low-only folders and old small low-detail data still load; new `.low` files need the same RAM as full files.
+  Rebuild the data to get it (see the RAM bullet below for the new sound pack format).
+- **Faster asset loading and ragdolls:** extra-prop blocks and icons/thumbnails now stream straight from the
+  Memory Stick into their destination buffers, with no compressed copy in RAM. Packed files use 16 KB input
+  chunks, check the LZMA CRC-32 while decoding (no second pass over the output) and skip a duplicate cache
+  writeback when an extra prop loads. Ragdolls collect fast-moving props once per update instead of scanning
+  every body for each ragdoll, skip constraints already within tolerance, stop solving an iteration once
+  corrections are tiny, skip point-in-solid tests for points that did not move and return early when no
+  ragdoll is awake.
+- **More free RAM:** sound packs now use `PSN2`: the sound table stays in RAM, each sound is a separately
+  packed blob on the Memory Stick, and the engine loads it the first time it plays into an LRU cache
+  (1 MB on PSP-1000, 2 MB on PSP-2000/3000) that keeps playing sounds, drops idle ones and is cleared
+  before a map loads so the map gets that RAM. Old whole-file
+  `PSND` packs still load. Map thumbnail slots (~122 KB) move to the heap and are freed before the game
+  map loads; the HUD canvas starts at 16 KB instead of 512 KB and grows only for the lines that are used;
+  VRAM texture packing now counts the 16-byte padding of every mip level and the CLUT, so extra textures
+  can use the free space without overrunning VRAM; brush trace stamps are 16-bit (half the memory).
+  Rebuild the sounds to get `PSN2`; `GAME_DATA_VERSION` is unchanged.
 - **Better converter quality:** textures get palette refinement for closer colours; VMT patches follow
   Source's `insert`/`replace` rules and apply `$color`/`$color2` tint and `$alpha`; more VTF formats decode
   (UV88, UVWQ8888, UVLX8888, RGBA16161616); sounds use anti-aliased resampling and cubic interpolation and
   read extensible and 32-bit float WAV files. Simplified models use optimal QEM vertex placement and
-  protect UV, normal and bone seams. Full-detail model budgets are slightly higher (props 800, map props
-  500, NPCs 1000, first-person weapons 800 triangles). Rebuild assets to get these; formats are unchanged.
+  protect UV, normal and bone seams. Model budgets are props 800, map props 500, NPCs 1000 and first-person
+  weapons 800 triangles. Rebuild assets to get these; formats are unchanged.
 - **Compatibility:** the 1.18.0 engine reads raw, `RPKZ` and `RPKX` data; older engines cannot read
   `RPKX`, so keep a copy of old data if you may go back to a pre-1.18.0 engine. Game data version is now
   3; 1.18.0 releases tell PSPs with older data to update their data on the PC.
 - **Self-test:** `python3 tools/tests/test_storage.py` now covers `RPKX` and `RPKZ`, `RPKZ`-to-`RPKX`
   upgrades, the budget fitter and the C decoders for both formats (with short reads and damaged files).
-  `tools/tests/make_smoke_data.py` writes `RPKX`/`PXI2`/`PTH2` synthetic data.
+  `python3 tools/tests/test_ram.py` compiles the sound, thumbnail, HUD, map and collision code for the
+  PC and checks the sound cache clear, thumbnail unload and reload, HUD canvas growth, VRAM texture
+  packing and the brush stamp wrap. `tools/tests/make_smoke_data.py` writes `RPKX`/`PXI2`/`PTH2`
+  synthetic data.
 - Network protocol remains 15; 1.18.0 plays with 1.12.0–1.17.0.
 
 ## 1.17.0

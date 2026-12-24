@@ -2,10 +2,12 @@
 
 #include <pspdebug.h>
 #include <pspdisplay.h>
+#include <malloc.h>
 #include <pspgu.h>
 #include <pspkernel.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CANVAS_W 512 // pspDebugScreen assumes a 512-pixel stride
@@ -35,11 +37,29 @@ typedef struct {
     unsigned int color;
 } Rect;
 
-static unsigned int __attribute__((aligned(16))) g_canvas[CANVAS_W * CANVAS_H];
+// One line is 16 KB. The rest is allocated on the heap only if a frame prints more lines, so the
+// 512 KB maximum no longer sits idle in the module's BSS on every map.
+static unsigned int __attribute__((aligned(16))) g_canvas_small[CANVAS_W * 8];
+static unsigned int *g_canvas = g_canvas_small;
+static int g_canvas_lines = 1;
 static Line g_lines[MAX_LINES];
 static int g_num_lines;
 static Rect g_rects[MAX_RECTS];
 static int g_num_rects;
+
+static int canvas_ensure(int need_lines) {
+    if (need_lines <= g_canvas_lines) return 1;
+    int lines = g_canvas_lines;
+    while (lines < need_lines) lines <<= 1;
+    if (lines > MAX_LINES) lines = MAX_LINES;
+    unsigned int *p = memalign(16, (size_t)CANVAS_W * lines * 8 * sizeof(unsigned int));
+    if (!p) return 0;
+    memcpy(p, g_canvas, (size_t)CANVAS_W * g_canvas_lines * 8 * sizeof(unsigned int));
+    if (g_canvas != g_canvas_small) free(g_canvas);
+    g_canvas = p;
+    g_canvas_lines = lines;
+    return 1;
+}
 
 void hud_init(void) {
     // InitEx clears a whole 512x272 screen at its base, far bigger than g_canvas, so let it clear
@@ -66,7 +86,9 @@ static void add_line(int x, int y, unsigned int abgr, const char *fmt, va_list a
     if (n > MAX_CHARS) {
         n = MAX_CHARS;
     }
-    int slot = g_num_lines++;
+    int slot = g_num_lines;
+    if (!canvas_ensure(slot + 1)) return;
+    g_num_lines = slot + 1;
     memset(&g_canvas[slot * 8 * CANVAS_W], 0, CANVAS_W * 8 * sizeof(unsigned int));
     // The font is rendered white; colour comes from the sprite's vertex colour.
     pspDebugScreenSetBase((u32 *)g_canvas);
@@ -119,10 +141,12 @@ void hud_draw(void) {
     }
 
     if (g_num_lines) {
+        int tex_h = 8;
+        while (tex_h < g_num_lines * 8) tex_h <<= 1;
         sceKernelDcacheWritebackRange(g_canvas, CANVAS_W * g_num_lines * 8 * sizeof(unsigned int));
         sceGuEnable(GU_TEXTURE_2D);
         sceGuTexMode(GU_PSM_8888, 0, 0, 0);
-        sceGuTexImage(0, CANVAS_W, CANVAS_H, CANVAS_W, g_canvas);
+        sceGuTexImage(0, CANVAS_W, tex_h, CANVAS_W, g_canvas);
         sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
         sceGuTexFilter(GU_NEAREST, GU_NEAREST);
         sceGuTexWrap(GU_CLAMP, GU_CLAMP);

@@ -52,8 +52,8 @@ MAX_PALETTE = 96  # vmodel.c's limit
 # Baking rates: the long idles (breathing) are slow, the actions need more frames
 TIERS = {
     "high": {"tex": 128, "max_tris": 800, "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
-    # PSP-1000: coarser LODs like GMod's Model Detail: Low, fewer triangles and slower, shorter animations
-    "low": {"tex": 64, "max_tris": 300, "root_lod": 2, "idle_fps": 4.0, "idle_max": 16, "fps": 10.0, "max": 24},
+    # The low files keep the same full-detail models, budgets and animation rates.
+    "low": {"tex": 128, "max_tris": 800, "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
 }
 
 
@@ -256,8 +256,12 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
 
 def build_from_list(list_path, gmod_root, out_dir, tier_names, log=print):
     import os
+    import shutil
 
     plist = read_prop_list(list_path)  # also fills VM_OPTS
-    for t in tier_names:
+    tiers = ["high"] if tier_names == ["high", "low"] else tier_names
+    for t in tiers:
         log(f"vmodels [{t}]")
         build_vmodels(plist, gmod_root, os.path.join(out_dir, f"vmodels{'' if t == 'high' else '.' + t}.pvmd"), t, log)
+    if "low" in tier_names and "high" in tier_names:
+        shutil.copyfile(os.path.join(out_dir, "vmodels.pvmd"), os.path.join(out_dir, "vmodels.low.pvmd"))

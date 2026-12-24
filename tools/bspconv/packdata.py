@@ -30,11 +30,30 @@ def _write_replace(path, data):
     os.replace(tmp, path)
 
 
+def _psnd2_sizes(data):
+    """(raw, stored) of a PSN2 sound pack: unpacked PCM plus its tables against the file on card."""
+    if len(data) < 32 or data[:4] != b"PSN2":
+        return None
+    count = struct.unpack_from("<I", data, 8)[0]
+    if len(data) < 32 + count * 40:
+        return None
+    raw = 32 + count * 40
+    for i in range(count):
+        samples = struct.unpack_from("<I", data, 32 + i * 40 + 32)[0]
+        raw += samples * 2
+    return raw, len(data)
+
+
 def _file_stats(path):
     """(raw, stored) for one whole file."""
     stored = os.path.getsize(path)
     with open(path, "rb") as f:
         hdr = f.read(XHEADER)
+        if hdr[:4] == b"PSN2":
+            with open(path, "rb") as f:
+                got = _psnd2_sizes(f.read())
+            if got:
+                return got
     if is_packed(hdr):
         return raw_size_of(hdr), stored
     return stored, stored

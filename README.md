@@ -48,8 +48,14 @@ contain it are for your own use. Don't share them.
   [Gamemodes](#gamemodes)).
 - **Saves:** your builds saved to the memory stick and loaded back on any map (see [Saves](#saves)).
 - **Smaller data on the Memory Stick (1.18.0):** the converter packs game data with LZMA (`RPKX`), old
-  data is upgraded in place, and `fitdata` builds a playable low-detail folder under 128 MB: UI, core
-  packs and as many maps as fit (see [docs/STORAGE.md](docs/STORAGE.md)).
+  data is upgraded in place, and `fitdata` builds a playable folder under 128 MB: UI, core packs and
+  as many maps as fit (see [docs/STORAGE.md](docs/STORAGE.md)).
+- **More free RAM (1.18.0):** sound packs now use the `PSN2` format: only a small index stays in RAM,
+  and each sound loads from the Memory Stick when first played, in a 1 MB (PSP-1000) or 2 MB
+  (PSP-2000/3000) cache that drops unused sounds and is cleared before a map loads. Map thumbnails
+  free their memory before the map loads, the HUD canvas grows only as needed, VRAM texture packing
+  is exact, and brush checks use 16-bit stamps. Rebuild the sounds to get the new format; old 1.17.0
+  sound packs still load.
 - **Drivable vehicles:** HL2's Jeep and Airboat, and seats to sit on your own contraptions (R switches all their
   thrusters and hoverballs). Spawn them from the Vehicles category; Use gets in and out.
 
@@ -58,15 +64,18 @@ contain it are for your own use. Don't share them.
 | System | RAM for games | Files used |
 |---|---|---|
 | PSP-2000 / 3000 / Go / Street (primary) | ~52 MB | full detail: `name.pmap`, `props.ppak`, `npcs.pnpc`, `sounds.psnd` |
-| PSP-1000 | ~24 MB | `*.low.*`: lower-poly models (like GMod's Model Detail: Low), coarser map geometry, half-size textures, lower animation rates, 16 kHz sound, no ragdoll-only characters |
+| PSP-1000 | ~24 MB | `*.low.*`: fallback copies at full detail (same models, textures, maps, animation rates and 44.1 kHz sound) |
 
 The game measures free memory at startup and picks the right files. If a full-detail map doesn't fit when you
-load it, it falls back to the map's low-detail version.
+load it, it falls back to the map's `.low` version. The `.low` files now use the same full-detail settings as
+the full files and are kept for low-only folders and older data. New `.low` files need the same RAM as full
+files; older smaller low-detail data still loads as before.
 
 From 1.18.0 the converter writes data files as RPKX containers (LZMA-compressed) when that makes them
 smaller, keeping RPKZ (zlib) for small blobs where it wins. The engine unpacks them while loading with a
-4 KB buffer and no extra dictionary RAM, so RAM use and detail levels are the same as before. It also
-reads data written by 1.17.0 and earlier; see [docs/STORAGE.md](docs/STORAGE.md).
+16 KB buffer and no extra dictionary RAM. Sound packs (`PSN2`) pack each sound separately: the engine
+reads a sound from the card when it first plays and caches it. It also reads data written by 1.17.0 and
+earlier; see [docs/STORAGE.md](docs/STORAGE.md).
 
 ## Playing
 
@@ -85,12 +94,12 @@ The full data is about 2.85 GB before compression (Windows shows 2.66 GB), 91% o
 Stick; `bash tools/bspconv.sh storage` shows how much for your data, and `bash tools/bspconv.sh packdata`
 upgrades data converted by 1.17.0 or earlier without converting the maps again. For a small copy,
 `bash tools/bspconv.sh fitdata --out "$PWD/psp/data_128mb" --budget-mb 128` builds a new playable data
-folder with the UI, core packs, GMod maps and as many other low-detail maps as fit (add `--with-extras`
-for the low-detail extra-prop pack); it reports the maps it leaves out. Lossless compression cannot fit
-all full-detail data in 128 MB (see [docs/STORAGE.md](docs/STORAGE.md)). To save space by hand, delete
+folder with the UI, core packs, GMod maps and as many other maps as fit (add `--with-extras`
+for the extra-prop pack); it reports the maps it leaves out. Lossless compression cannot fit all
+full-detail data in 128 MB (see [docs/STORAGE.md](docs/STORAGE.md)). To save space by hand, delete
 maps you don't play from `data/maps`: each map is `name.pmap` and `name.low.pmap`, plus `name.ppak` and
 `name.low.ppak` when it has props of its own and `name.pnav` (its NPC node graph) when it has one. You
-can also keep only low-detail files.
+can also keep only the `.low` copies.
 
 ## Controls
 
@@ -191,7 +200,7 @@ nearest lamps or lights that are on light the world, on top of your flashlight.
   Combine soldiers, Elites, Prison Guards and Metrocops, rebels and medics, citizens, and HL2's main characters.
 - **Ragdolls:** every NPC, plus 50 ragdoll-only characters: more HL2 people and creatures, CS:S's counter-terrorists,
   terrorists and hostages, Half-Life: Source's scientist, Barney, grunts and aliens, Gordon Freeman, DoD:S
-  soldiers and Chell. (The PSP-1000 has room for the NPCs' ragdolls only.)
+  soldiers and Chell.
 - **Weapons:** all 14, with GMod's weapon icons. X puts one in your hands, with a full load of ammo if you didn't
   have it (see [Weapons](#weapons) for starting without them).
 
@@ -364,9 +373,9 @@ Source, the HL2 episodes, Team Fortress 2 and Half-Life: Source if you have them
 **Workshop** in Start New Game and in Main menu > Workshop (`data/maps/workshop.txt` says which maps they are),
 with their thumbnails when the addon has one. `--list` just shows what it found, `--all` converts them all again,
 and `--jobs N` does several at once (big Workshop maps take a lot of memory, so it does one at a time unless you
-say). A Workshop map named like one in `maps.txt` is left out. Very big ones may only fit a PSP in low detail
-(gm_bigcity's is 10.3 MB), and if one doesn't fit even then, the converter and `--list` say "too big for a PSP"
-(a low-detail file over about 14.5 MB), and the game says so if you try to load it. The game holds 224 props at a
+say). A Workshop map named like one in `maps.txt` is left out. Very big ones may only fit a PSP in the `.low`
+file (gm_bigcity's is 10.3 MB), and if one doesn't fit even then, the converter and `--list` say "too big for a PSP"
+(a `.low` file over about 14.5 MB), and the game says so if you try to load it. The game holds 224 props at a
 time, so a map with more physics props than that (Prop Hunt maps often have hundreds) gets the first 224. To play
 one together, everyone needs it converted.
 
@@ -582,15 +591,15 @@ when that makes them smaller, keeping RPKZ (zlib) for small blobs where it wins;
 packed one by one behind `props_x.idx`, icons are `PXI2` and thumbnails are `PTH2`. The engine reads
 RPKX, RPKZ and old raw files. See [docs/STORAGE.md](docs/STORAGE.md).
 
-- **Maps:** `psp/data/maps/<map>.pmap` and `<map>.low.pmap` (full detail and PSP-1000), the map's own props
-  in `<map>.ppak`, and its NPC node graph in `<map>.pnav` (maps without `info_node`s don't get one, and NPCs
-  there head straight for where they're going).
-- **NPCs:** `npcs.pnpc` (full detail) and `npcs.low.pnpc` (PSP-1000), with the Face Poser's expressions baked
-  from each face's flexes and, in the full-detail pack, hands with fingers for the Finger Poser. It also writes
-  `npcs.ps2.pnpc` for the old PS2 port, which is no longer supported; the PSP doesn't use it.
+- **Maps:** `psp/data/maps/<map>.pmap` and `<map>.low.pmap` (both full detail), the map's own props
+  in `<map>.ppak` and `<map>.low.ppak`, and its NPC node graph in `<map>.pnav` (maps without `info_node`s don't
+  get one, and NPCs there head straight for where they're going).
+- **NPCs:** `npcs.pnpc` and `npcs.low.pnpc` (both full detail), with the Face Poser's expressions baked
+  from each face's flexes and hands with fingers for the Finger Poser. It also writes `npcs.ps2.pnpc` for the
+  old PS2 port, which is no longer supported; the PSP doesn't use it.
 - **Weapons:** GMod's `c_` weapon models, with the player's arms bone-merged on, go into `vmodels.pvmd` and
-  `vmodels.low.pvmd` with their draw, idle, fire and reload animations, so the weapon in your hands moves.
-  Without them the game shows the still models from the prop pack instead.
+  `vmodels.low.pvmd` (both full detail) with their draw, idle, fire and reload animations, so the weapon in
+  your hands moves. Without them the game shows the still models from the prop pack instead.
 
 ### Publishing a version
 
@@ -617,8 +626,8 @@ game data. If a version changes the converter so that older data stops working, 
   Source's format, and textures come from the WAD files.
 - **Lighting:** baked lightmaps become vertex colours (drawn with the GE's 2x colour doubling). Props are lit by
   the map's per-area ambient light plus the sun, with a shadow test toward the sun.
-- **Textures:** VTF base textures are cut to 128px (or 64px), reduced to 256-colour paletted (T8), swizzled, and
-  given mip levels. On the PSP the most-used ones are copied into the free ~1.2 MB of VRAM at load.
+- **Textures:** VTF base textures are cut to 128px, reduced to 256-colour paletted (T8), swizzled, and given
+  mip levels. On the PSP the most-used ones are copied into the free ~1.2 MB of VRAM at load.
 - **Visibility:** batches of triangles per 1024-unit cell and material, plus static props, each get a bitset of
   what every BSP cluster can see. The rows are run-length coded and a row shared by several clusters is stored
   once; the game unpacks one when you move into another cluster. (gm_bigcity's table went from 7.8 MB to 2.7.)
@@ -629,9 +638,8 @@ game data. If a version changes the converter so that older data stops working, 
 - **Entities:** sliding and swinging doors, buttons, fans and triggers, linked by the map's I/O outputs
   ("button OnPressed -> door Open"). Static props and the map's physics props come with their models.
 - **Props:** MDL/VVD/VTX models at a LOD that fits a triangle budget (simplified when there's no low LOD), with
-  real masses, surface types and convex collision hulls from `.phy`. The PSP-1000's low-detail packs start from
-  a coarser LOD (root LOD 2, like GMod's Model Detail: Low) with a lower triangle budget; NPCs and first-person
-  weapons also use lower animation rates.
+  real masses, surface types and convex collision hulls from `.phy`. The `.low` packs use the same full-detail
+  budgets and LOD 0 as the full packs, and `extras` reuses each built model for both packs.
 - **Weapons:** GMod's `c_` models with `c_arms_citizen` bone-merged onto them, posed in the idle animation and
   baked into one mesh. The physics gun is the gravity gun's model with its colours turned blue.
 - **NPCs:** rigid-skinned models with idle, walk, run, attack and death animations baked into per-bone matrices,
@@ -642,7 +650,7 @@ game data. If a version changes the converter so that older data stops working, 
 - **NPC navigation:** each map's `info_node`s are dropped to the floor and linked when a character-sized box
   can slide from one to the next with floor under it all the way, tested against the converted map's own
   collision. The game plans routes over the graph with A*.
-- **Sound:** WAV (PCM and MS-ADPCM), mono, at 44.1 kHz (16 kHz on the PSP-1000), mixed in 16 voices with 3D panning.
+- **Sound:** WAV (PCM and MS-ADPCM), mono, at 44.1 kHz, mixed in 16 voices with 3D panning.
 
 ## Physics and collision
 
@@ -672,7 +680,7 @@ The latest three. Every version, with dates, what's in each and which ones can p
 
 | Version | Changes |
 |---|---|
-| 1.18.0 | LZMA-packed data (RPKX), in-place upgrades with `packdata`, `fitdata` for a playable low-detail folder under 128 MB, Ubuntu release scripts and PSP-1000 Model Detail: Low; low-only sounds and viewmodels fallback fixed |
+| 1.18.0 | LZMA-packed data (RPKX), in-place upgrades with `packdata`, `fitdata` for a playable folder under 128 MB, Ubuntu release scripts, full-detail `.low` assets, faster loading and ragdolls |
 | 1.17.0 | Smaller data on the Memory Stick: zlib-packed files (RPKZ), in-place compaction with `packdata`, storage report; reads old data too |
 | 1.16.0 | Trains start on their tracks; train props move with them; map prop fixes |
 

@@ -1543,6 +1543,10 @@ static unsigned int scale_abgr(unsigned int c, float k) {
 #define RAG_PICK_RADIUS 10.0f
 #define RAG_MAX_BOXES 24
 
+typedef struct {
+    vec3 lo, hi, vel;
+} RagFastBody;
+
 static void ragdolls_clear(void) {
     memset(g_rags, 0, sizeof(g_rags));
 }
@@ -1933,7 +1937,7 @@ static int finite3(vec3 v) {
     return 1;
 }
 
-static void rag_step(Ragdoll *g, Map *m, float dt, PhysWorld *phys, const CmBox *boxes, int nboxes) {
+static void rag_step(Ragdoll *g, Map *m, float dt, const CmBox *boxes, int nboxes, const RagFastBody *fast, int nfast) {
     g->age += dt;
     g->hit_cooldown -= dt;
     if (g->frozen || g->asleep) return;
@@ -1975,33 +1979,41 @@ static void rag_step(Ragdoll *g, Map *m, float dt, PhysWorld *phys, const CmBox 
         safe[b] = np;
     }
 
-    // Fast props shove the points they pass through
-    for (int i = 0; i < MAX_BODIES; i++) {
-        const Body *bd = &phys->bodies[i];
-        if (!bd->active || bd->asleep || v3_dot(bd->vel, bd->vel) < 120.0f * 120.0f) continue;
-        vec3 lo, hi;
-        phys_body_aabb(bd, &lo, &hi);
+    // Fast props collected once per update shove the points they pass through.
+    for (int i = 0; i < nfast; i++) {
+        const RagFastBody *fb = &fast[i];
         for (int b = 0; b < g->nb; b++) {
             vec3 p = g->p[b];
-            if (p.x < lo.x || p.x > hi.x || p.y < lo.y || p.y > hi.y || p.z < lo.z || p.z > hi.z) continue;
-            g->prev[b] = v3_mad(p, bd->vel, -dt);
+            if (p.x < fb->lo.x || p.x > fb->hi.x || p.y < fb->lo.y || p.y > fb->hi.y || p.z < fb->lo.z ||
+                p.z > fb->hi.z)
+                continue;
+            g->prev[b] = v3_mad(p, fb->vel, -dt);
         }
     }
 
     // Bone lengths and braces. Sweeping both ways each iteration spreads a correction along the whole
-    // body at once, so a body hanging from one bone doesn't stretch apart.
+    // body at once, so a body hanging from one bone doesn't stretch apart. Constraints already within
+    // tolerance are skipped, and the solver stops once an iteration makes almost no correction.
     for (int it = 0; it < RAG_ITERATIONS; it++) {
+        float max_corr = 0.0f;
         for (int s = 0; s < g->nc; s++) {
             int i = (it & 1) ? g->nc - 1 - s : s;
             int a = g->ca[i], b = g->cb[i];
             float wa = a == held ? 0.0f : 1.0f, wb = b == held ? 0.0f : 1.0f;
-            if (wa + wb == 0.0f) continue;
+            float wsum = wa + wb;
+            if (wsum == 0.0f) continue;
             vec3 d = v3_sub(g->p[b], g->p[a]);
-            float len = v3_len(d);
+            float d2 = v3_dot(d, d);
+            float cr = g->crest[i], cr2 = cr * cr;
+            if (fabsf(d2 - cr2) <= 1e-5f * (cr2 > 1.0f ? cr2 : 1.0f)) continue;
+            float len = sqrtf(d2);
             if (len < 1e-4f) continue;
-            float k = (len - g->crest[i]) / (len * (wa + wb));
-            g->p[a] = v3_mad(g->p[a], d, k * wa);
-            g->p[b] = v3_mad(g->p[b], d, -k * wb);
+            float k = (len - cr) / len;
+            float ka = k * wa / wsum, kb = k * wb / wsum;
+            g->p[a] = v3_mad(g->p[a], d, ka);
+            g->p[b] = v3_mad(g->p[b], d, -kb);
+            float corr = fabsf(len - cr) * (wa > wb ? wa : wb) / wsum;
+            if (corr > max_corr) max_corr = corr;
         }
         // Don't fold a limb back through its grandparent
         for (int b = 0; b < g->nb; b++) {
@@ -2010,14 +2022,19 @@ static void rag_step(Ragdoll *g, Map *m, float dt, PhysWorld *phys, const CmBox 
             int gp = rb[par].parent;
             if (g->rest_gp[b] <= 0.0f || gp < 0) continue;
             vec3 d2 = v3_sub(g->p[b], g->p[gp]);
-            float l2 = v3_len(d2), lim = g->rest_gp[b] * 0.6f;
+            float l2sq = v3_dot(d2, d2), lim = g->rest_gp[b] * 0.6f, lim2 = lim * lim;
+            if (l2sq <= 1e-8f || l2sq >= lim2) continue;
             float wa = gp == held ? 0.0f : 1.0f, wb = b == held ? 0.0f : 1.0f;
-            if (l2 > 1e-4f && l2 < lim && wa + wb > 0.0f) {
-                float k = (l2 - lim) / (l2 * (wa + wb));
-                g->p[b] = v3_mad(g->p[b], d2, -k * wb);
-                g->p[gp] = v3_mad(g->p[gp], d2, k * wa);
-            }
+            float wsum = wa + wb;
+            if (wsum == 0.0f) continue;
+            float l2 = sqrtf(l2sq);
+            float k = (l2 - lim) / (l2 * wsum);
+            g->p[b] = v3_mad(g->p[b], d2, -k * wb);
+            g->p[gp] = v3_mad(g->p[gp], d2, k * wa);
+            float corr = fabsf(l2 - lim) * (wa > wb ? wa : wb) / wsum;
+            if (corr > max_corr) max_corr = corr;
         }
+        if (max_corr < 0.001f) break;
     }
     // Constraints must not drag points into walls
     float moved = 0.0f;
@@ -2032,7 +2049,8 @@ static void rag_step(Ragdoll *g, Map *m, float dt, PhysWorld *phys, const CmBox 
             }
             g->p[b] = g->prev[b] = to;
         }
-        if (cm_point_contents(m, g->p[b]) & MASK_PROPSOLID) g->p[b] = safe[b];
+        vec3 dp = v3_sub(g->p[b], safe[b]);
+        if (v3_dot(dp, dp) > 1e-8f && (cm_point_contents(m, g->p[b]) & MASK_PROPSOLID)) g->p[b] = safe[b];
         float mv = v3_len(v3_sub(g->p[b], g->prev[b]));
         if (mv > moved) moved = mv;
     }
@@ -2061,6 +2079,29 @@ void npc_ragdolls_update(Map *m, float dt, PhysWorld *phys) {
         }
         return;
     }
+    int any_awake = 0;
+    for (int r = 0; r < MAX_RAGDOLLS; r++) {
+        Ragdoll *g = &g_rags[r];
+        if (g->active && !g->asleep && !g->frozen) {
+            any_awake = 1;
+            break;
+        }
+    }
+    if (!any_awake) {
+        for (int r = 0; r < MAX_RAGDOLLS; r++)
+            if (g_rags[r].active) g_rags[r].age += dt;
+        return;
+    }
+    // Collect the fast props once; every awake ragdoll below tests this small list.
+    static RagFastBody fast[MAX_BODIES];
+    int nfast = 0;
+    for (int i = 0; i < MAX_BODIES; i++) {
+        const Body *bd = &phys->bodies[i];
+        if (!bd->active || bd->asleep || v3_dot(bd->vel, bd->vel) < 120.0f * 120.0f) continue;
+        phys_body_aabb(bd, &fast[nfast].lo, &fast[nfast].hi);
+        fast[nfast].vel = bd->vel;
+        nfast++;
+    }
     CmBox boxes[RAG_MAX_BOXES];
     for (int r = 0; r < MAX_RAGDOLLS; r++) {
         Ragdoll *g = &g_rags[r];
@@ -2078,7 +2119,7 @@ void npc_ragdolls_update(Map *m, float dt, PhysWorld *phys) {
             phys_body_cmbox(bd, &boxes[nb], i);
             nb++;
         }
-        rag_step(g, m, dt, phys, boxes, nb);
+        rag_step(g, m, dt, boxes, nb, fast, nfast);
     }
 }
 

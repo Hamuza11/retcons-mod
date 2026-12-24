@@ -34,6 +34,26 @@ static int file_read_cb(void *ctx, void *buf, unsigned int n) {
     return sceIoRead(*(SceUID *)ctx, buf, n);
 }
 
+// Reads with a byte budget, so a packed block inside a bigger file cannot run into the next one.
+typedef struct {
+    SceUID fd;
+    unsigned int left;
+} RangeReader;
+
+static int range_read_cb(void *ctx, void *buf, unsigned int n) {
+    RangeReader *r = ctx;
+    if (n > r->left) n = r->left;
+    if (!n) return 0;
+    int got = sceIoRead(r->fd, buf, n);
+    if (got > 0) r->left -= (unsigned int)got;
+    return got;
+}
+
+static int read_at(SceUID fd, unsigned int offset, void *buf, unsigned int n) {
+    if (sceIoLseek(fd, offset, PSP_SEEK_SET) != (SceOff)offset) return -1;
+    return n ? read_all(fd, buf, n) : 0;
+}
+
 void *pak_read_file(const char *path, unsigned int *size_out) {
     g_error[0] = 0;
     SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
@@ -132,70 +152,95 @@ int pak_read_range(const char *path, unsigned int offset, void *dst, unsigned in
 }
 
 void *pak_read_range_unpacked(const char *path, unsigned int offset, unsigned int size, unsigned int *raw_size) {
-    unsigned char *stored = NULL;
-    if (size >= PAKZ_HEADER_SIZE) {
-        unsigned char hdr[PAKZ_MAX_HEADER_SIZE];
-        memset(hdr, 0, sizeof(hdr));
-        unsigned int hlen = size < PAKZ_MAX_HEADER_SIZE ? size : PAKZ_MAX_HEADER_SIZE;
-        if (pak_read_range(path, offset, hdr, hlen) == 0) {
-            unsigned int want = 0;
-            int packed = pakz_parse_header(hdr, &want);
-            if (packed < 0) return NULL;
-            if (packed > 0) {
-                if (want == 0 || want > 256u * 1024u * 1024u) return NULL;
-                stored = malloc(size);
-                if (!stored) return NULL;
-                if (pak_read_range(path, offset, stored, size) < 0) {
-                    free(stored);
-                    return NULL;
-                }
-                void *raw = memalign(64, want);
-                if (!raw) {
-                    free(stored);
-                    return NULL;
-                }
-                int ok = pakz_unpack(stored, size, raw, want) == 0;
-                free(stored);
-                if (!ok) {
-                    free(raw);
-                    return NULL;
-                }
-                *raw_size = want;
-                return raw;
-            }
+    // Stream a packed block straight from the Memory Stick into its result buffer: no compressed copy in RAM.
+    SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0) return NULL;
+    unsigned char hdr[PAKZ_MAX_HEADER_SIZE];
+    memset(hdr, 0, sizeof(hdr));
+    unsigned int hlen = size < PAKZ_MAX_HEADER_SIZE ? size : PAKZ_MAX_HEADER_SIZE;
+    unsigned int want = 0;
+    int packed = 0;
+    if (size >= PAKZ_HEADER_SIZE && read_at(fd, offset, hdr, hlen) == 0) {
+        packed = pakz_parse_header(hdr, &want);
+        if (packed < 0) {
+            sceIoClose(fd);
+            return NULL;
         }
+    }
+    if (packed > 0) {
+        if (want == 0 || want > 256u * 1024u * 1024u) {
+            sceIoClose(fd);
+            return NULL;
+        }
+        void *raw = memalign(64, want);
+        if (!raw) {
+            sceIoClose(fd);
+            return NULL;
+        }
+        if (sceIoLseek(fd, offset, PSP_SEEK_SET) != (SceOff)offset) {
+            free(raw);
+            sceIoClose(fd);
+            return NULL;
+        }
+        RangeReader rr = {fd, size};
+        int ok = pakz_unpack_stream(range_read_cb, &rr, raw, want) == 0;
+        sceIoClose(fd);
+        if (!ok) {
+            free(raw);
+            return NULL;
+        }
+        *raw_size = want;
+        return raw;
     }
     // Raw block (unpacked data, or one that was not worth packing)
     void *raw = memalign(64, size ? size : 1);
-    if (!raw) return NULL;
-    if (size && pak_read_range(path, offset, raw, size) < 0) {
-        free(raw);
+    if (!raw) {
+        sceIoClose(fd);
         return NULL;
     }
+    if ((size && read_at(fd, offset, raw, size) != 0)) {
+        free(raw);
+        sceIoClose(fd);
+        return NULL;
+    }
+    sceIoClose(fd);
     *raw_size = size;
     return raw;
 }
 
 int pak_read_range_to(const char *path, unsigned int offset, unsigned int size, void *dst, unsigned int dst_size) {
-    if (size >= PAKZ_HEADER_SIZE) {
-        unsigned char hdr[PAKZ_MAX_HEADER_SIZE];
-        memset(hdr, 0, sizeof(hdr));
-        unsigned int hlen = size < PAKZ_MAX_HEADER_SIZE ? size : PAKZ_MAX_HEADER_SIZE;
-        if (pak_read_range(path, offset, hdr, hlen) == 0) {
-            unsigned int want = 0;
-            int kind = pakz_parse_header(hdr, &want);
-            if (kind > 0) {
-                if (want != dst_size) return -1;
-                unsigned char *stored = malloc(size);
-                if (!stored) return -1;
-                int ok = pak_read_range(path, offset, stored, size) == 0 && pakz_unpack(stored, size, dst, want) == 0;
-                free(stored);
-                return ok ? 0 : -1;
-            }
+    // The same streaming path for small blobs that unpack straight into a caller's buffer (icons, thumbnails).
+    SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0) return -1;
+    unsigned char hdr[PAKZ_MAX_HEADER_SIZE];
+    memset(hdr, 0, sizeof(hdr));
+    unsigned int hlen = size < PAKZ_MAX_HEADER_SIZE ? size : PAKZ_MAX_HEADER_SIZE;
+    unsigned int want = 0;
+    int kind = 0;
+    if (size >= PAKZ_HEADER_SIZE && read_at(fd, offset, hdr, hlen) == 0) {
+        kind = pakz_parse_header(hdr, &want);
+        if (kind < 0) {
+            sceIoClose(fd);
+            return -1;
         }
     }
-    if (size != dst_size) return -1;
-    return pak_read_range(path, offset, dst, size);
+    if (kind > 0) {
+        if (want != dst_size || sceIoLseek(fd, offset, PSP_SEEK_SET) != (SceOff)offset) {
+            sceIoClose(fd);
+            return -1;
+        }
+        RangeReader rr = {fd, size};
+        int ok = pakz_unpack_stream(range_read_cb, &rr, dst, dst_size) == 0;
+        sceIoClose(fd);
+        return ok ? 0 : -1;
+    }
+    if (size != dst_size) {
+        sceIoClose(fd);
+        return -1;
+    }
+    int ok = size ? read_at(fd, offset, dst, size) : 0;
+    sceIoClose(fd);
+    return ok == 0 ? 0 : -1;
 }
 
 int pak_file_exists(const char *path) {

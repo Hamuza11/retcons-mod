@@ -272,14 +272,14 @@ def _build_one(task):
     try:
         fs = _fs_for(gi, gmod_root)
         tmp = os.path.join(tmpdir, f"{os.getpid()}.ppak")
-        blobs = []
-        for tier in ("low", "high"):
-            if not build_pack([(mdl, os.path.splitext(os.path.basename(mdl))[0][:23], -1, 0)], gmod_root, tmp, tier,
-                              log=lambda *_: None, fs=fs):
-                return None
-            with open(tmp, "rb") as f:
-                blobs.append(f.read())
-        info = _first_model(blobs[1])
+        # Low and full detail use the same model now, so build it once and reuse it for both slots.
+        if not build_pack([(mdl, os.path.splitext(os.path.basename(mdl))[0][:23], -1, 0)], gmod_root, tmp, "high",
+                          log=lambda *_: None, fs=fs):
+            return None
+        with open(tmp, "rb") as f:
+            blob = f.read()
+        blobs = [blob, blob]
+        info = _first_model(blob)
         if info is None:
             return None
         name, mins, maxs, mass, flags, surface = info
@@ -289,7 +289,8 @@ def _build_one(task):
         if not 2.0 <= mass <= 3000.0:
             # Static props' .phy masses are often nonsense (1 kg crates, 11 t vents): go by size
             mass = min(1000.0, max(2.0, size[0] * size[1] * size[2] * 0.0004))
-            blobs = [_set_mass(b, mass) for b in blobs]
+            blob = _set_mass(blob, mass)
+            blobs = [blob, blob]
         icon = _spawnicon(fs, mdl) or render_icon(fs, MaterialLoader(fs), mdl)
         icon_bytes = None
         if icon is not None:
@@ -334,14 +335,16 @@ def build_extras(gmod_root, core_list, out_dir, log=print, workers=None):
         if label not in cat_names:
             cat_names.append(label)
         ofs = []
+        packed = None
         for t, blob in zip(("low", "high"), blobs):
             raw_bytes[t] += len(blob)
-            blob = pack_bytes(blob)
-            stored_bytes[t] += len(blob)
+            if packed is None or blobs[0] is not blobs[1]:
+                packed = pack_bytes(blob)
+            stored_bytes[t] += len(packed)
             f = files[t]
             f.write(b"\0" * ((-f.tell()) % 64))
-            ofs.append((f.tell(), len(blob)))
-            f.write(blob)
+            ofs.append((f.tell(), len(packed)))
+            f.write(packed)
         entries.append(struct.pack("<24s3h3hfHBB2I2I", name[:23], *[int(math.floor(v)) for v in mins],
                                    *[int(math.ceil(v)) for v in maxs], mass, cat_names.index(label), shape, surface,
                                    ofs[0][0], ofs[1][0], ofs[0][1], ofs[1][1]))

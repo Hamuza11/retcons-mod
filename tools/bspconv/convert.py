@@ -20,21 +20,22 @@ from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_NOCULL, BATCH_TRANSLUCENT, PmapWriter
 from .vpk import GameFS
 
+_HIGH_TIER = {"id": 1, "tex": 128, "grid_min": 128.0, "grid_max": 512.0, "light_error": 14.0, "disp_power": 3,
+              "cell": 1024.0, "fog_end": 6000.0, "sky": 256}
 TIERS = {
     # tex: max texture size. grid_min/grid_max: tessellation range, chosen per face from how much its
     # lighting varies. light_error: allowed vertex-lighting error (0-255). disp_power: max displacement detail.
-    "high": {"id": 1, "tex": 128, "grid_min": 128.0, "grid_max": 512.0, "light_error": 14.0, "disp_power": 3,
-             "cell": 1024.0, "fog_end": 6000.0, "sky": 256},
-    "low": {"id": 0, "tex": 64, "grid_min": 256.0, "grid_max": 1024.0, "light_error": 32.0, "disp_power": 2,
-            "cell": 1024.0, "fog_end": 4000.0, "sky": 64},
+    "high": _HIGH_TIER,
+    # The low files use the same full-quality settings. They remain as the fallback for low-only folders.
+    "low": {**_HIGH_TIER, "id": 0},
 }
 
 # Half-Life: Source keeps the original game's textures: 8-bit, nearly all 256 or smaller, so they fit the
 # paletted format exactly and a whole map's worth is only 1-4MB. Maps from these games keep them at
 # full size (up to 512, on the PS2 256) instead of the tier's usual limit.
 FULL_RES_GAMES = {"hl1", "hl1mp", "valve", "gearbox", "bshift"}
-FULL_RES_TEX = {"high": 512, "low": 128}
-FULL_RES_PROP_TEX = {"high": 256, "low": 64}
+FULL_RES_TEX = {"high": 512, "low": 512}
+FULL_RES_PROP_TEX = {"high": 256, "low": 256}
 
 SKIP_SURF = SURF_NODRAW | SURF_SKIP | SURF_SKY | SURF_SKY2D | SURF_HINT | SURF_TRIGGER
 MAX_BATCH_VERTS = 65535
@@ -94,6 +95,19 @@ def code_rows(data, row_bytes, count):
                     i += 1
         struct.pack_into("<I", head, 4 * c, ofs)
     return bytes(head + body)
+
+
+def copy_low_outputs(out_dir, base):
+    """Copy a full-detail map and its prop pack to the matching .low names."""
+    import shutil
+
+    for ext in (".pmap", ".ppak"):
+        src = os.path.join(out_dir, f"{base}{ext}")
+        dst = os.path.join(out_dir, f"{base}.low{ext}")
+        if os.path.exists(src):
+            shutil.copyfile(src, dst)
+        elif os.path.exists(dst):
+            os.remove(dst)
 
 
 def content_dirs_for(bsp_path):
