@@ -10,7 +10,7 @@ from . import pspimage
 from .materials import MaterialLoader
 from .models import load_model, pose_in_sequence
 from .viewmodels import (LOW_DETAIL_MAX_TRIS, LOW_DETAIL_ROOT_LOD, load_arms_only,
-                         load_viewmodel)
+                         load_viewmodel, viewmodel_arms_budget)
 from .phy import align_to_mesh, hull_planes, read_convex_pieces, simplify
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
@@ -178,8 +178,7 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
         try:
             if vm and vm.get("vmhands"):
                 vm_tris = LOW_DETAIL_MAX_TRIS if vm_low else tier["max_tris"]
-                vm_root = LOW_DETAIL_ROOT_LOD if vm_low else tier["root_lod"]
-                m = load_arms_only(fs, mdl_path, VM_ARMS, int(vm_tris * 0.5), root_lod=vm_root)
+                m = load_arms_only(fs, mdl_path, VM_ARMS, viewmodel_arms_budget(vm_tris))
             elif vm and vm.get("vm"):
                 vm_tris = LOW_DETAIL_MAX_TRIS if vm_low else tier["max_tris"]
                 vm_root = LOW_DETAIL_ROOT_LOD if vm_low else tier["root_lod"]

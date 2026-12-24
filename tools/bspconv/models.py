@@ -5,16 +5,7 @@ detailed LOD that fits a triangle budget, since the PSP can't afford full-detail
 low-detail packs pass root_lod=2, like Source's r_rootlod (Model Detail: Low), to start from a coarser LOD.
 """
 
-import re
 import struct
-
-MDL_VERTEX_SIZE = 48
-MDL_MODEL_SIZE = 148  # mstudiomodel_t: a bodypart's sub-models follow one another
-
-
-def _cstr(data, ofs):
-    end = data.index(b"\0", ofs)
-    return data[ofs:end].decode("latin-1")
 
 
 class ModelMesh:
@@ -42,446 +33,24 @@ class StudioModel:
         self.tris = 0
 
 
-def _vvd_vertices(vvd):
-    if len(vvd) < 64 or vvd[:4] != b"IDSV":
-        raise ValueError("bad VVD")
-    lod_counts = struct.unpack_from("<8i", vvd, 16)
-    num_fixups, fixup_start, vert_start = struct.unpack_from("<3i", vvd, 48)
-    if vert_start < 0 or vert_start > len(vvd):
-        raise ValueError("bad VVD vertex data")
-    available = (len(vvd) - vert_start) // MDL_VERTEX_SIZE
-    if available <= 0:
-        raise ValueError("bad VVD vertex data")
-    raw_count = lod_counts[0]
-    if raw_count <= 0 or raw_count > available:
-        raw_count = available
-    fixups = []
-    if num_fixups > 0:
-        if fixup_start < 0 or fixup_start + num_fixups * 12 > len(vvd):
-            raise ValueError("bad VVD fixup table")
-        need = raw_count
-        for f in range(num_fixups):
-            lod, src, n = struct.unpack_from("<3i", vvd, fixup_start + f * 12)
-            if lod < 0 or n == 0:
-                continue
-            if src < 0 or n < 0 or src + n > available:
-                raise ValueError("bad VVD fixup range")
-            fixups.append((src, n))
-            need = max(need, src + n)
-        raw_count = need
-    raw = []
-    for i in range(raw_count):
-        o = vert_start + i * MDL_VERTEX_SIZE
-        weights = struct.unpack_from("<3f", vvd, o)
-        bones = vvd[o + 12 : o + 15]
-        nbones = max(1, min(3, vvd[o + 15]))
-        bone = bones[max(range(nbones), key=lambda k: weights[k])]  # rigid skinning: the strongest bone
-        pos = struct.unpack_from("<3f", vvd, o + 16)
-        nrm = struct.unpack_from("<3f", vvd, o + 28)
-        uv = struct.unpack_from("<2f", vvd, o + 40)
-        raw.append((uv, nrm, pos, bone))
-    if not fixups:
-        return raw
-    # The LOD 0 buffer is every fixup range in order. Lower LODs index into the same buffer.
-    out = []
-    for src, n in fixups:
-        out.extend(raw[src : src + n])
-    return out if out else raw
+def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None, root_lod=0,
+               strict=False):
+    """Loads a studio model through the strict readers in bspconv.model.load."""
+    from .model.load import load_model as _load
+    return _load(fs, mdl_path, max_tris, skin=skin, decimate=decimate, bodygroups=bodygroups,
+                 force_lod=force_lod, root_lod=root_lod, strict=strict)
 
 
-class _Vtx:
-    """VTX layout walker. Strip-group headers are 25 bytes in the classic (v44-v48) layout and 33
-    bytes for MDL v49 (Portal 2), with strip headers 27 or 35 bytes. Meshes with bit 0x80 set in their
-    flags always use the wider headers. The whole structure is bounds checked so a wrong layout guess
-    is not accepted just because the first mesh happens to parse."""
-
-    def __init__(self, data, sg_size):
-        self.d = data
-        self.sg_size = sg_size
-        if len(data) < 36:
-            raise ValueError("bad VTX")
-        self.num_lods = struct.unpack_from("<i", data, 20)[0]
-        self.num_bp, self.bp_ofs = struct.unpack_from("<ii", data, 28)
-        if not 0 <= self.num_lods <= 64 or not 0 <= self.num_bp <= 1024:
-            raise ValueError("bad VTX header")
-        if self.num_bp and not 0 <= self.bp_ofs <= len(data) - 8:
-            raise ValueError("bad VTX bodypart table")
-        self._cache = {}
-
-    def _check(self, ofs, size):
-        if size < 0 or ofs < 0 or ofs + size > len(self.d):
-            raise ValueError("VTX offset out of range")
-
-    def _mesh_sg_size(self, mesh_flags):
-        return 33 if (mesh_flags & 0x80) else self.sg_size
-
-    def _lod_meshes(self, bp, model, lod):
-        """Yields, per mesh, a list of (orig_mesh_vert_id, ...) triangles."""
-        d = self.d
-        if bp < 0 or bp >= self.num_bp or model < 0 or lod < 0:
-            raise ValueError("VTX index out of range")
-        bpo = self.bp_ofs + bp * 8
-        self._check(bpo, 8)
-        num_models, mofs = struct.unpack_from("<ii", d, bpo)
-        if not 0 <= num_models <= 4096 or mofs < 0 or model >= num_models:
-            raise ValueError("VTX model out of range")
-        mo = bpo + mofs + model * 8
-        self._check(mo, 8)
-        num_lods, lofs = struct.unpack_from("<ii", d, mo)
-        if not 0 <= num_lods <= 64 or lofs < 0 or lod >= num_lods:
-            raise ValueError("VTX LOD out of range")
-        lo = mo + lofs + lod * 12
-        self._check(lo, 12)
-        num_meshes, meofs = struct.unpack_from("<ii", d, lo)
-        if not 0 <= num_meshes <= 65536 or meofs < 0:
-            raise ValueError("VTX mesh table out of range")
-        meshes = []
-        for k in range(num_meshes):
-            meo = lo + meofs + k * 9
-            self._check(meo, 9)
-            num_sg, sgofs = struct.unpack_from("<ii", d, meo)
-            mesh_flags = d[meo + 8]
-            if not 0 <= num_sg <= 4096 or sgofs < 0:
-                raise ValueError("VTX strip group table out of range")
-            sg_size = self._mesh_sg_size(mesh_flags)
-            tris = []
-            for g in range(num_sg):
-                sgo = meo + sgofs + g * sg_size
-                self._check(sgo, sg_size)
-                nverts, vofs, nidx, iofs, nstrips, sofs = struct.unpack_from("<6i", d, sgo)
-                if nverts < 0 or nverts > 65536 or nidx < 0 or nstrips < 0 or nstrips > 65536:
-                    raise ValueError("bad VTX counts")
-                if vofs < 0 or iofs < 0 or sofs < 0:
-                    raise ValueError("bad VTX offsets")
-                sg_flags = d[sgo + 24]
-                strip_size = 35 if (sg_size == 33 or (sg_flags & 0x80)) else 27
-                self._check(sgo + vofs, nverts * 9)
-                self._check(sgo + iofs, nidx * 2)
-                self._check(sgo + sofs, nstrips * strip_size)
-                vids = [struct.unpack_from("<H", d, sgo + vofs + v * 9 + 4)[0] for v in range(nverts)]
-                idx = struct.unpack_from(f"<{nidx}H", d, sgo + iofs) if nidx else ()
-                if nidx and (nverts == 0 or max(idx) >= nverts):
-                    raise ValueError("VTX index out of range")
-                for s in range(nstrips):
-                    so = sgo + sofs + s * strip_size
-                    self._check(so, 19)
-                    s_nidx, s_iofs = struct.unpack_from("<ii", d, so)
-                    if s_nidx < 0 or s_iofs < 0 or s_iofs + s_nidx > nidx:
-                        raise ValueError("bad VTX strip range")
-                    flags = d[so + 18]
-                    sub = idx[s_iofs : s_iofs + s_nidx]
-                    if flags & 2:  # triangle strip
-                        for t in range(len(sub) - 2):
-                            a, b, c = sub[t], sub[t + 1], sub[t + 2]
-                            if a == b or b == c or a == c:
-                                continue
-                            tri = (a, b, c) if t % 2 == 0 else (b, a, c)
-                            va, vb, vc = vids[tri[0]], vids[tri[1]], vids[tri[2]]
-                            if len({va, vb, vc}) == 3:
-                                tris.append((va, vb, vc))
-                    else:
-                        for t in range(0, len(sub) - 2, 3):
-                            a, b, c = sub[t], sub[t + 1], sub[t + 2]
-                            if a == b or b == c or a == c:
-                                continue
-                            va, vb, vc = vids[a], vids[b], vids[c]
-                            if len({va, vb, vc}) == 3:
-                                tris.append((va, vb, vc))
-            meshes.append(tris)
-        return meshes
-
-    def lod_meshes(self, bp, model, lod):
-        key = (bp, model, lod)
-        cached = self._cache.get(key)
-        if cached is None:
-            cached = self._lod_meshes(bp, model, lod)
-            self._cache[key] = cached
-        return list(cached)
-
-    def check_tree(self):
-        """Returns (parsed_lods, bad_lods); raises ValueError only when the header itself is unusable."""
-        ok = bad = 0
-        for bp in range(self.num_bp):
-            bpo = self.bp_ofs + bp * 8
-            self._check(bpo, 8)
-            num_models, mofs = struct.unpack_from("<ii", self.d, bpo)
-            if not 0 <= num_models <= 4096 or mofs < 0:
-                raise ValueError("bad VTX bodypart")
-            for m in range(num_models):
-                mo = bpo + mofs + m * 8
-                self._check(mo, 8)
-                num_lods, lofs = struct.unpack_from("<ii", self.d, mo)
-                if not 0 <= num_lods <= 64 or lofs < 0:
-                    bad += 1
-                    continue
-                for lod in range(min(num_lods, max(1, self.num_lods))):
-                    try:
-                        self.lod_meshes(bp, m, lod)
-                        ok += 1
-                    except (struct.error, IndexError, ValueError):
-                        bad += 1
-        return ok, bad
-
-
-def _load_vtx(fs, base):
-    for ext in (".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".vtx"):
-        d = fs.read(base + ext)
-        if d:
-            return d
-    return None
+def load_model_lods(fs, mdl_path, skin=0, bodygroups=None):
+    """Returns every valid authored LOD without simplification (used by the hand path)."""
+    from .model.load import load_model_lods as _load_lods
+    return _load_lods(fs, mdl_path, skin=skin, bodygroups=bodygroups)
 
 
 def _open_vtx(data, version):
-    """Opens a VTX file after checking both header layouts; the MDL version picks the preferred one."""
-    order = (33, 25) if version >= 49 else (25, 33)
-    best = None
-    best_score = None
-    for sg_size in order:
-        try:
-            v = _Vtx(data, sg_size)
-            ok, bad = v.check_tree()
-        except (struct.error, IndexError, ValueError):
-            continue
-        score = (bad, -ok)
-        if best is None or score < best_score:
-            best, best_score = v, score
-        if bad == 0 and ok > 0:
-            break
-    return best
-
-
-def _phy_mass(phy):
-    if not phy:
-        return None
-    masses = re.findall(rb'"mass"\s*"([0-9.]+)"', phy)
-    if not masses:
-        return None
-    try:
-        return sum(float(m) for m in masses)
-    except ValueError:
-        return None
-
-
-def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None, root_lod=0,
-               strict=False):
-    """bodygroups: {bodypart name prefix: sub-model index} to show other than each bodypart's first
-    (e.g. {"headcrab": 1} puts the headcrab on a zombie). Meshes remember their bodypart in .group.
-    force_lod: that LOD whatever its size (None if the model has no such LOD), never decimated.
-    root_lod: the LOD to start from, like Source's r_rootlod (2 = Model Detail: Low; 0 = the most
-    detailed LOD that fits). It is clamped to the model's valid LODs; models with no coarser LOD get
-    simplified to max_tris when they are over it. strict: simplify whenever the model is over max_tris,
-    not only past the 1.5x tolerance (for a shared budget between models)."""
-    mdl = fs.read(mdl_path)
-    if mdl is None or mdl[:4] != b"IDST":
-        return None
-    base = mdl_path[:-4]
-    vvd = fs.read(base + ".vvd")
-    vtx_data = _load_vtx(fs, base)
-    if not vvd or not vtx_data:
-        return None
-    try:
-        version = struct.unpack_from("<i", mdl, 4)[0]
-        num_tex, tex_ofs, num_cd, cd_ofs = struct.unpack_from("<4i", mdl, 204)
-        num_skinref, num_skinfam, skin_ofs = struct.unpack_from("<3i", mdl, 220)
-        num_bp, bp_ofs = struct.unpack_from("<2i", mdl, 232)
-        textures = []
-        for i in range(num_tex):
-            o = tex_ofs + i * 64
-            textures.append(_cstr(mdl, o + struct.unpack_from("<i", mdl, o)[0]))
-        cdmats = [_cstr(mdl, struct.unpack_from("<i", mdl, cd_ofs + 4 * i)[0]) for i in range(num_cd)]
-        family = skin if 0 <= skin < num_skinfam else 0
-        skin0 = list(struct.unpack_from(f"<{num_skinref}h", mdl, skin_ofs + family * num_skinref * 2)) if num_skinref else []
-        verts = _vvd_vertices(vvd)
-    except (struct.error, IndexError, ValueError):
-        return None
-    vtx = _open_vtx(vtx_data, version)
-    if vtx is None:
-        return None
-
-    m = StudioModel(mdl_path)
-    phy = fs.read(base + ".phy")
-    m.mass = _phy_mass(phy)
-    sp = re.findall(rb'"surfaceprop"\s*"([^"]+)"', phy or b"")
-    if sp:
-        m.surfaceprop = sp[0].decode("latin-1")
-    else:
-        try:
-            m.surfaceprop = _cstr(mdl, struct.unpack_from("<i", mdl, 308)[0])
-        except (ValueError, struct.error, IndexError):
-            m.surfaceprop = None
-
-    def submodel(bp):
-        bpo = bp_ofs + bp * 16
-        name_ofs = struct.unpack_from("<i", mdl, bpo)[0]
-        name = _cstr(mdl, bpo + name_ofs).lower()
-        for prefix, k in (bodygroups or {}).items():
-            if name.startswith(prefix):
-                return name, k
-        return name, 0
-
-    # Collect the selected sub-model of every bodypart, and validate each LOD as a whole before using
-    # it: a missing or broken embedded LOD must fall back to another valid one, not leak bad indices.
-    bodyparts = []
-    for bp in range(num_bp):
-        bpo = bp_ofs + bp * 16
-        try:
-            _name, num_models, _base, model_ofs = struct.unpack_from("<4i", mdl, bpo)
-            group, sub = submodel(bp)
-        except (struct.error, ValueError, IndexError):
-            continue
-        if num_models <= 0:
-            continue
-        if not 0 <= sub < num_models:
-            sub = 0
-        try:
-            mo = bpo + model_ofs + sub * MDL_MODEL_SIZE
-            num_meshes, mesh_ofs, num_verts, vert_index = struct.unpack_from("<4i", mdl, mo + 72)
-            num_eyes, eye_ofs = struct.unpack_from("<2i", mdl, mo + 100)
-            if num_meshes < 0 or num_meshes > 65536:
-                continue
-            mesh_defs = []
-            for k in range(num_meshes):
-                meo = mo + mesh_ofs + k * 116
-                material, _midx, mesh_nverts, vert_ofs = struct.unpack_from("<4i", mdl, meo)
-                mat_type, mat_param = struct.unpack_from("<2i", mdl, meo + 24)
-                mesh_defs.append((meo, material, mesh_nverts, vert_ofs, mat_type, mat_param))
-        except (struct.error, ValueError, IndexError):
-            continue
-        if not mesh_defs:
-            continue
-        bodyparts.append({
-            "bp": bp, "group": group, "sub": sub, "mo": mo, "num_verts": num_verts,
-            "vert_base": vert_index // MDL_VERTEX_SIZE, "num_eyes": num_eyes, "eye_ofs": eye_ofs,
-            "meshes": mesh_defs,
-        })
-    if not bodyparts:
-        return None
-
-    def parse_lod(lod):
-        chunks = []
-        total = 0
-        for info in bodyparts:
-            try:
-                vm = vtx.lod_meshes(info["bp"], info["sub"], lod)
-            except (struct.error, IndexError, ValueError):
-                return None
-            if len(vm) != len(info["meshes"]):
-                return None
-            base_idx = info["vert_base"]
-            num_verts = info["num_verts"]
-            if base_idx < 0 or num_verts < 0:
-                return None
-            for k, mdef in enumerate(info["meshes"]):
-                tris = vm[k]
-                if not tris:
-                    continue
-                mesh_nverts, vert_ofs = mdef[2], mdef[3]
-                if mesh_nverts < 0 or vert_ofs < 0:
-                    return None
-                mvid = max(max(t) for t in tris)
-                if mvid >= mesh_nverts or vert_ofs + mvid >= num_verts or base_idx + vert_ofs + mvid >= len(verts):
-                    return None
-                total += len(tris)
-            chunks.append(vm)
-        if total <= 0:
-            return None
-        return chunks, total
-
-    # Choose the most detailed valid LOD within the budget; otherwise the valid one with the fewest
-    # triangles (not simply the last: some models' last LOD has more than the one before it).
-    num_lods = max(1, vtx.num_lods)
-    lod_data = [None] * num_lods
-    lod_counts = [None] * num_lods
-    for lod in range(num_lods):
-        parsed = parse_lod(lod)
-        if parsed is not None:
-            lod_data[lod] = parsed
-            lod_counts[lod] = parsed[1]
-    valid_lods = [lod for lod in range(num_lods) if lod_data[lod] is not None]
-    if not valid_lods:
-        return None
-    if force_lod is not None:
-        if force_lod not in valid_lods:
-            return None
-        chosen = force_lod
-        decimate = False
-    else:
-        # Low detail starts at a coarser LOD (root_lod), clamped to the coarsest one the model has.
-        start = max(0, min(int(root_lod), max(valid_lods)))
-        fitting = [lod for lod in valid_lods if lod >= start and lod_counts[lod] <= max_tris]
-        if fitting:
-            chosen = fitting[0]
-        else:
-            chosen = min(valid_lods, key=lambda lod: (lod_counts[lod], lod))
-    m.lod = chosen
-    m.num_lods = num_lods
-
-    chosen_chunks = lod_data[chosen][0]
-    lod0_chunks = lod_data[0][0] if chosen > 0 and lod_data[0] is not None else None
-    for bi, info in enumerate(bodyparts):
-        group, mo = info["group"], info["mo"]
-        vtx_meshes = chosen_chunks[bi]
-        base_idx = info["vert_base"]
-        num_eyes, eye_ofs = info["num_eyes"], info["eye_ofs"]
-        for k, mdef in enumerate(info["meshes"]):
-            meo, material, _mesh_nverts, vert_ofs, mat_type, mat_param = mdef
-            tris_src = vtx_meshes[k]
-            if mat_type == 1 and chosen > 0 and lod0_chunks is not None and bi < len(lod0_chunks) and k < len(lod0_chunks[bi]):
-                # Valve's low LODs drop the eyeballs, leaving empty sockets. They're tiny, so keep the full ones.
-                tris_src = lod0_chunks[bi][k]
-            tex_idx = skin0[material] if 0 <= material < len(skin0) else material
-            tex_name = textures[tex_idx] if 0 <= tex_idx < len(textures) else ""
-            mesh = ModelMesh(_resolve_material(fs, cdmats, tex_name))
-            mesh.group = group
-            mesh.mdl_ofs = meo
-            mesh.key = (info["bp"], k)
-            remap = {}
-            for tri in tris_src:
-                out = []
-                for vid in tri:
-                    gi = base_idx + vert_ofs + vid
-                    if gi < 0 or gi >= len(verts):
-                        out = []
-                        break
-                    li = remap.get(gi)
-                    if li is None:
-                        uv, n, p, bone = verts[gi]
-                        li = len(mesh.verts)
-                        remap[gi] = li
-                        mesh.verts.append((uv[0], uv[1], n[0], n[1], n[2], p[0], p[1], p[2]))
-                        mesh.bones.append(bone)
-                        mesh.src.append(vid)
-                    out.append(li)
-                if len(out) == 3 and len(set(out)) == 3:
-                    mesh.tris.append(tuple(out))
-            if mat_type == 1 and 0 <= mat_param < num_eyes and mesh.verts:
-                try:
-                    _project_eyeball(mdl, mo + eye_ofs + mat_param * 172, mesh)
-                except (struct.error, ValueError, IndexError):
-                    pass
-            if mesh.tris:
-                m.meshes.append(mesh)
-                m.tris += len(mesh.tris)
-
-    # A mesh drawn twice (some ports put the whole body in two bodyparts) only costs triangles and z-fights
-    seen = set()
-    unique = []
-    for mesh in m.meshes:
-        sig = (mesh.material, tuple(mesh.tris), tuple(v[5:8] for v in mesh.verts))
-        if sig not in seen:
-            seen.add(sig)
-            unique.append(mesh)
-    m.meshes = unique
-    m.tris = sum(len(mesh.tris) for mesh in m.meshes)
-    if not m.meshes:
-        return None
-    pts = [v[5:8] for mesh in m.meshes for v in mesh.verts]
-    m.mins = tuple(min(p[k] for p in pts) for k in range(3))
-    m.maxs = tuple(max(p[k] for p in pts) for k in range(3))
-    if m.tris > max_tris * (1.0 if (strict or root_lod > 0) else 1.5) and decimate:
-        _decimate(m, max_tris)
-    _fix_winding(m)
-    return m
+    """Compatibility wrapper for tests: strict VTX parse for a given MDL version."""
+    from .source.studio import read_vtx
+    return read_vtx(data, "<vtx>", mdl_version=version)
 
 
 def pose_in_sequence(fs, mdl_path, m, label=""):
@@ -521,37 +90,6 @@ def pose_in_sequence(fs, mdl_path, m, label=""):
     m.mins = tuple(min(p[k] for p in pts) for k in range(3))
     m.maxs = tuple(max(p[k] for p in pts) for k in range(3))
     return True
-
-
-def _cluster(mesh, cell, uv_cells):
-    """Vertex clustering: vertices in the same grid cell (and roughly the same UV) merge into one."""
-    keymap = {}
-    verts = []
-    bones = []
-    src = []
-    remap = []
-    for i, v in enumerate(mesh.verts):
-        key = (int(v[5] // cell), int(v[6] // cell), int(v[7] // cell), int(v[0] * uv_cells), int(v[1] * uv_cells))
-        idx = keymap.get(key)
-        if idx is None:
-            idx = len(verts)
-            keymap[key] = idx
-            verts.append(v)
-            bones.append(mesh.bones[i] if i < len(mesh.bones) else 0)
-            src.append(mesh.src[i] if i < len(mesh.src) else -1)
-        remap.append(idx)
-    tris = []
-    seen = set()
-    for a, b, c in mesh.tris:
-        t = (remap[a], remap[b], remap[c])
-        if t[0] == t[1] or t[1] == t[2] or t[0] == t[2]:
-            continue
-        key = tuple(sorted(t))
-        if key in seen:
-            continue
-        seen.add(key)
-        tris.append(t)
-    return verts, bones, tris, src
 
 
 def _decimate(m, target):
@@ -627,7 +165,7 @@ def _split_budget(counts, target, weights=None):
     return budget
 
 
-def _qem_decimate(m, target):
+def _qem_decimate(m, target, protected_groups=None):
     """Quadric edge collapse (Garland & Heckbert) across all of the model's meshes, for characters with no low
     LODs of their own (a 30,000-triangle Workshop player model down to the PSP's 900). Clustering tears such
     models apart at their UV seams; this keeps each part's shape. Vertices are welded by position inside each
@@ -657,12 +195,14 @@ def _qem_decimate(m, target):
     P = np.array(P, float)
     tris = []  # [pa, pb, pc, mesh, (va, vb, vc)]
     tri_area = []
+    tri_bones = []
     for mi, mesh in enumerate(m.meshes):
         ids = corner_pos[mi]
         for t in mesh.tris:
             p = [ids[t[0]], ids[t[1]], ids[t[2]]]
             if len(set(p)) == 3:
                 tris.append([p[0], p[1], p[2], mi, t])
+                tri_bones.append({mesh.bones[v] if v < len(mesh.bones) else 0 for v in t})
                 pa, pb, pc = P[p[0]], P[p[1]], P[p[2]]
                 tri_area.append(0.5 * float(np.linalg.norm(np.cross(pb - pa, pc - pa))))
     if len(tris) <= target:
@@ -762,17 +302,45 @@ def _qem_decimate(m, target):
     tri_comp = [comp_of_node[t[0]] for t in tris]
     comp_count = [0] * len(comp_of_root)
     comp_area = [0.0] * len(comp_of_root)
+    comp_bones = [set() for _ in range(len(comp_count))]
     for ti, comp in enumerate(tri_comp):
         comp_count[comp] += 1
         comp_area[comp] += tri_area[ti]
+        comp_bones[comp].update(tri_bones[ti])
     # Weight parts by surface area and triangle count together: a small, dense part (the toolgun's
     # spool, screen and wiring) must not take as many triangles as the large body around it.
     comp_weight = [(comp_area[i] * comp_count[i]) ** 0.5 if comp_count[i] > 0 else 0.0
                    for i in range(len(comp_count))]
     # Reserve most of each part's fair share as a floor. A part whose edges cannot collapse further
     # leaves the rest of the budget to the other parts instead of blocking the total budget.
-    comp_shares = _split_budget(comp_count, target, comp_weight)
-    comp_budget = [min(c, max(1, s * 3 // 4)) if c > 0 else 0 for c, s in zip(comp_count, comp_shares)]
+    if protected_groups:
+        # Protected rigid groups (the hands) keep a hard minimum triangle floor before any
+        # budget goes to the rest of the mesh.
+        comp_budget = [0] * len(comp_count)
+        protected = set()
+        protected_left = target
+        for bone_set, floor in protected_groups:
+            allowed = set(bone_set)
+            group = [c for c in range(len(comp_count))
+                     if comp_count[c] > 0 and c not in protected and comp_bones[c]
+                     and comp_bones[c] <= allowed]
+            if not group or protected_left <= 0:
+                continue
+            want = min(sum(comp_count[c] for c in group), max(0, int(floor)), protected_left)
+            shares = _split_budget([comp_count[c] for c in group], want)
+            for c, s in zip(group, shares):
+                comp_budget[c] = s
+                protected.add(c)
+                protected_left -= s
+        rest = [c for c in range(len(comp_count)) if comp_count[c] > 0 and c not in protected]
+        if rest and protected_left > 0:
+            shares = _split_budget([comp_count[c] for c in rest], protected_left,
+                                   [comp_weight[c] for c in rest])
+            for c, s in zip(rest, shares):
+                comp_budget[c] = min(comp_count[c], max(1, s * 3 // 4)) if s > 0 else 0
+    else:
+        comp_shares = _split_budget(comp_count, target, comp_weight)
+        comp_budget = [min(c, max(1, s * 3 // 4)) if c > 0 else 0 for c, s in zip(comp_count, comp_shares)]
     live_comp = list(comp_count)
 
     def edge_plan(a, b):
@@ -922,69 +490,6 @@ def _qem_decimate(m, target):
         mesh.verts, mesh.bones, mesh.tris, mesh.src = verts, bones, clean, src
     m.meshes = [mesh for mesh in m.meshes if mesh.tris]
     m.tris = sum(len(mesh.tris) for mesh in m.meshes)
-
-
-def _bone_to_model(mdl, bone):
-    """The bone's bind pose as (rotation rows, origin) in model space, from its poseToBone matrix."""
-    nb, bi = struct.unpack_from("<2i", mdl, 156)
-    if not 0 <= bone < nb:
-        return None
-    m = struct.unpack_from("<12f", mdl, bi + bone * 216 + 96)
-    rows = [m[0:4], m[4:8], m[8:12]]
-    # poseToBone is orthonormal, so its inverse is the transpose
-    rot = [[rows[r][i] for r in range(3)] for i in range(3)]
-    org = [-sum(rows[r][i] * rows[r][3] for r in range(3)) for i in range(3)]
-    return rot, org
-
-
-def _project_eyeball(mdl, eo, mesh):
-    """Eyes in Source get their iris by a planar projection along the eyeball's forward axis, not from
-    the mesh's UVs. This bakes that projection into the UVs, against an "eye:" texture that has the iris
-    in its centre half (see MaterialLoader), so the whole front of the eyeball stays inside the texture."""
-    bone = struct.unpack_from("<i", mdl, eo + 4)[0]
-    org = struct.unpack_from("<3f", mdl, eo + 8)
-    up = struct.unpack_from("<3f", mdl, eo + 28)
-    fwd = struct.unpack_from("<3f", mdl, eo + 40)
-    iris_scale = struct.unpack_from("<f", mdl, eo + 60)[0]
-    xf = _bone_to_model(mdl, bone)
-    if xf is None or not 0.01 < iris_scale < 100:
-        return
-    rot, ofs = xf
-    tr = lambda v: [sum(rot[i][k] * v[k] for k in range(3)) for i in range(3)]
-    org = [a + b for a, b in zip(tr(org), ofs)]
-    up, fwd = tr(up), tr(fwd)
-    right = [fwd[1] * up[2] - fwd[2] * up[1], fwd[2] * up[0] - fwd[0] * up[2], fwd[0] * up[1] - fwd[1] * up[0]]
-    ln = max(1e-6, sum(c * c for c in right) ** 0.5)
-    right = [c / ln for c in right]
-    up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]]
-    # The sign of "forward" isn't reliable in the data; the front is the side away from the head bone
-    if sum((org[k] - ofs[k]) * fwd[k] for k in range(3)) < 0:
-        fwd = [-c for c in fwd]
-    dots = [sum(v[2 + k] * fwd[k] for k in range(3)) for v in mesh.verts]
-    s = iris_scale * 0.5  # the iris spans the centre half of the texture
-    for i, v in enumerate(mesh.verts):
-        d = [v[5 + k] - org[k] for k in range(3)]
-        if dots[i] < -0.2:
-            u, t = 0.02, 0.02  # back of the eyeball: plain white
-        else:
-            u = 0.5 - s * sum(d[k] * right[k] for k in range(3))
-            t = 0.5 - s * sum(d[k] * up[k] for k in range(3))
-            u, t = min(0.98, max(0.02, u)), min(0.98, max(0.02, t))
-        mesh.verts[i] = (u, t) + tuple(v[2:])
-    mesh.material = "eye:" + mesh.material
-
-
-def _resolve_material(fs, cdmats, name):
-    name = name.replace("\\", "/").lower()
-    for cd in cdmats or [""]:
-        # Some models store the folder with doubled separators ("models\props_c17\\"), so tidy them up
-        cd = re.sub(r"/+", "/", cd.replace("\\", "/").lower()).lstrip("/")
-        if cd and not cd.endswith("/"):
-            cd += "/"
-        path = f"{cd}{name}"
-        if fs.read(f"materials/{path}.vmt") is not None:
-            return path
-    return name
 
 
 def _fix_winding(m):

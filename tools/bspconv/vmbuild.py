@@ -25,7 +25,6 @@ import struct
 from . import pspimage
 from .animation import AnimDesc, Skeleton, StudioFile, mat_mul, quat_matrix
 from .materials import MaterialLoader
-from .models import load_model
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
 from .props import VM_ARMS, VM_OPTS, read_prop_list
@@ -52,9 +51,11 @@ MAX_PALETTE = 96  # vmodel.c's limit
 
 # Baking rates: the long idles (breathing) are slow, the actions need more frames
 TIERS = {
-    "high": {"tex": 128, "max_tris": 800, "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
-    # PSP-1000: LOD 1 keeps fingers and moving parts, with fewer triangles and slower, shorter animations
-    "low": {"tex": 64, "max_tris": LOW_DETAIL_MAX_TRIS, "root_lod": LOW_DETAIL_ROOT_LOD,
+    "high": {"tex": 128, "skin_tex": 256, "weapon_tris": 450, "arms_tris": 350, "max_tris": 800,
+             "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
+    # PSP-1000: separate weapon and arm budgets, with fingers kept and a larger skin texture
+    "low": {"tex": 64, "skin_tex": 128, "weapon_tris": 280, "arms_tris": 360,
+            "max_tris": LOW_DETAIL_MAX_TRIS, "root_lod": LOW_DETAIL_ROOT_LOD,
             "idle_fps": 4.0, "idle_max": 16, "fps": 10.0, "max": 24},
 }
 
@@ -98,14 +99,16 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
     vm_data, mesh_data, vert_data, idx_data, seq_data, mat_data = (bytearray() for _ in range(6))
     counts = {"vm": 0, "mesh": 0, "vert": 0, "idx": 0, "seq": 0, "mat": 0}
 
-    def texture_for(path):
+    def texture_for(path, size=None):
         nonlocal txdt
-        if path in tex_index:
-            return tex_index[path]
+        size = tier["tex"] if size is None else size
+        key = (path, size)
+        if key in tex_index:
+            return tex_index[key]
         mat = mats.get(path)
         keep_alpha = mat.alphatest or mat.translucent
-        img = mats.load_texture(mat, tier["tex"])
-        pt = pspimage.convert(img, tier["tex"], keep_alpha) if img else pspimage.solid((180, 180, 180))
+        img = mats.load_texture(mat, size)
+        pt = pspimage.convert(img, size, keep_alpha) if img else pspimage.solid((180, 180, 180))
         flags = (BATCH_ALPHATEST if mat.alphatest else 0) | (BATCH_TRANSLUCENT if mat.translucent else 0)
         clut = len(txdt)
         txdt += pt.clut
@@ -115,12 +118,12 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
             lv.append(len(txdt))
             txdt += lvl
         txdt += b"\0" * ((-len(txdt)) % 16)
-        tex_index[path] = len(tex_records)
+        tex_index[key] = len(tex_records)
         tex_records.append((pt.width, pt.height, len(pt.levels), flags, clut, lv))
-        return tex_index[path]
+        return tex_index[key]
 
     try:
-        arms_file = StudioFile(fs, VM_ARMS)
+        StudioFile(fs, VM_ARMS)
     except (ValueError, struct.error) as e:
         log(f"  skip vmodels: {e} (using the prop pack's still weapon models instead)")
         return
@@ -131,22 +134,20 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
         skin = (flags >> 24) & 0xFF
         try:
             sk = Skeleton(fs, mdl)
-            weapon, arms = load_viewmodel_parts(fs, mdl, VM_ARMS, tier["max_tris"], skin, tier["root_lod"])
+            weapon, arms = load_viewmodel_parts(fs, mdl, VM_ARMS, tier["max_tris"], skin, tier["root_lod"],
+                                                weapon_tris=tier["weapon_tris"], arms_tris=tier["arms_tris"])
         except (ValueError, struct.error, IndexError, KeyError) as e:
             log(f"  skip {label}: {e}")
             continue
         if weapon is None:
             log(f"  skip {label}: not found")
             continue
+        if arms is None:
+            log(f"  skip {label}: arms model has no valid hand LOD")
+            continue
 
-        # Palette entries: ("w", weapon bone) or ("a", arm bone, the weapon bone it follows)
-        by_name = {b.name: i for i, b in enumerate(sk.bones)}
-        follow = []
-        for ab, bone in enumerate(arms_file.bones):
-            b = ab
-            while b >= 0 and arms_file.bones[b].name not in by_name:
-                b = arms_file.bones[b].parent
-            follow.append(by_name[arms_file.bones[b].name] if b >= 0 else -1)
+        # Palette entries: ("w", weapon bone) or ("a", arm bone, the matched weapon bone)
+        follow = list(arms.bone_map)
         entries, index = [], {}
 
         def entry(key):
@@ -158,17 +159,16 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
         meshes = []  # (material, [(vertex, palette index)], tris)
         for mesh in weapon.meshes:
             material = f"hue{vm['hue']}:{mesh.material}" if vm.get("hue") else mesh.material
-            meshes.append((material, [(v, entry(("w", b))) for v, b in zip(mesh.verts, mesh.bones)], mesh.tris))
-        if arms is not None:
-            for mesh in arms.meshes:
-                keep, verts = {}, []
-                for i, (v, ab) in enumerate(zip(mesh.verts, mesh.bones)):
-                    if ab < len(follow) and follow[ab] >= 0:
-                        keep[i] = len(verts)
-                        verts.append((v, entry(("a", ab, follow[ab]))))
-                tris = [tuple(keep[i] for i in t) for t in mesh.tris if all(i in keep for i in t)]
-                if tris:
-                    meshes.append((mesh.material, verts, tris))
+            meshes.append((material, [(v, entry(("w", b))) for v, b in zip(mesh.verts, mesh.bones)], mesh.tris, False))
+        for mesh in arms.meshes:
+            verts = []
+            for v, ab in zip(mesh.verts, mesh.bones):
+                target = follow[ab] if 0 <= ab < len(follow) else -1
+                if target < 0:
+                    raise ValueError(f"arms bone {ab} has no weapon match")
+                verts.append((v, entry(("a", ab, target))))
+            if mesh.tris:
+                meshes.append((mesh.material, verts, mesh.tris, True))
         if len(entries) > MAX_PALETTE:
             log(f"  skip {label}: {len(entries)} skinned bones (the game handles {MAX_PALETTE})")
             continue
@@ -179,12 +179,14 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
                 if e[0] == "w":
                     out.append(mat_mul(world[e[1]], sk.bones[e[1]].pose_to_bone))
                 else:
-                    out.append(mat_mul(world[e[2]], arms_file.bones[e[1]].pose_to_bone))
+                    out.append(mat_mul(world[e[2]], arms.arm_bones[e[1]].pose_to_bone))
+            if len(out) != len(entries):
+                raise ValueError("incomplete view-model palette")
             return out
 
         first_mesh = counts["mesh"]
-        for material, verts, tris in meshes:
-            tex = texture_for(material)
+        for material, verts, tris, is_arms in meshes:
+            tex = texture_for(material, tier["skin_tex"] if is_arms else tier["tex"])
             mesh_data += struct.pack("<4I2H", counts["vert"], len(verts), counts["idx"], len(tris) * 3, tex,
                                      tex_records[tex][3])
             for v, p in verts:
@@ -226,7 +228,7 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
 
         # Bounds of the idle pose, for culling and the PS2's VU1 path
         lo, hi = [1e9] * 3, [-1e9] * 3
-        for _mat, verts, _t in meshes:
+        for _mat, verts, _t, _arms in meshes:
             for v, p in verts:
                 m = bounds_pal[p] if bounds_pal else [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]
                 q = [m[r][0] * v[5] + m[r][1] * v[6] + m[r][2] * v[7] + m[r][3] for r in range(3)]
@@ -235,7 +237,7 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
         vm_data += struct.pack(f"<24s3I{len(KINDS)}I6f", label.encode()[:23], first_mesh, len(meshes), len(entries),
                                *seq_ids, *lo, *hi)
         counts["vm"] += 1
-        tris = sum(len(t) for _m, _v, t in meshes)
+        tris = sum(len(t) for _m, _v, t, _a in meshes)
         log(f"  {label:14s} {tris:4d} tris, {len(entries):2d} bones: {', '.join(baked)}")
 
     w = PmapWriter(PVMD_MAGIC, PVMD_VERSION)
