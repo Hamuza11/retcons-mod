@@ -69,7 +69,8 @@ fire and reload poses into a contact sheet with placeholder tiles for missing ac
 corner normals are cleaned or repaired instead of rejecting the whole LOD. Arm simplification retries
 with a relaxed pass (still keeping rigid bone seams and protected hand floors) when open borders or
 small closed parts stall above the triangle budget. Weapon model lookup accepts TF2's
-`models/weapons/w_models/` path and the flat `models/weapons/` spelling.
+`models/weapons/w_models/` path and the flat `models/weapons/` spelling. The UI pack skips a
+spawn icon whose model fails to load instead of aborting the whole `ui.pak` build.
 - **Tests:** `tools/tests/run_all.py` runs every converter test file. New tests cover strict source
 formats, the preview, the map split/validation/PVS checks, presets, manifests, cache and atomic writes.
 - **Not verified in this repository:** real Source/GMod assets and PSP/PPSSPP runtime checks. Test

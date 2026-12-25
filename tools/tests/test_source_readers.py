@@ -270,6 +270,16 @@ def test_strict_lod_fallback():
     check(m is not None and m.lod == 0 and m.tris > 0, "valid LOD 0 used when LOD 1 is corrupt")
 
 
+def test_render_icon_returns_none_for_bad_model():
+    from bspconv import extras
+
+    fs = MemoryFS()
+    parts = simple_parts((4,),)
+    path = add_fixture(fs, "bad_icon", parts, version=44, corrupt_lod=0)
+    check(extras.render_icon(fs, None, path) is None,
+          "a spawn icon model that fails to load gives None instead of an exception")
+
+
 def test_gamefs_weapon_path_alias():
     from bspconv.vpk import GameFS
 
@@ -301,6 +311,7 @@ def main():
         test_vtx_errors,
         test_bad_strip_lod_is_rejected_alone,
         test_strict_lod_fallback,
+        test_render_icon_returns_none_for_bad_model,
         test_gamefs_weapon_path_alias,
     ]
     for test in tests:

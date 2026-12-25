@@ -168,19 +168,23 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None, repo
     for item in props:
         mdl, label = item[:2]
         game = item[2] if len(item) > 2 else ""
-        if game:
-            # A mounted game's model (npcs.txt game=): GMod's icon of that name could be HL2's model
-            # (Half-Life: Source's models/barney.mdl), so draw it
-            from .extras import render_icon
-            from .materials import MaterialLoader
-            from .npcbuild import game_dirs
+        try:
+            if game:
+                # A mounted game's model (npcs.txt game=): GMod's icon of that name could be HL2's model
+                # (Half-Life: Source's models/barney.mdl), so draw it
+                from .extras import render_icon
+                from .materials import MaterialLoader
+                from .npcbuild import game_dirs
 
-            if game not in game_fs:
-                gfs = GameFS(gmod_root, game_dirs(game))
-                game_fs[game] = (gfs, MaterialLoader(gfs))
-            img = render_icon(*game_fs[game], mdl, skin=item[3] if len(item) > 3 else 0, decimate="qem")
-        else:
-            img = _load_image(fs, "materials/spawnicons/" + mdl[:-4] + ".png", source_sizes)
+                if game not in game_fs:
+                    gfs = GameFS(gmod_root, game_dirs(game))
+                    game_fs[game] = (gfs, MaterialLoader(gfs))
+                img = render_icon(*game_fs[game], mdl, skin=item[3] if len(item) > 3 else 0, decimate="qem")
+            else:
+                img = _load_image(fs, "materials/spawnicons/" + mdl[:-4] + ".png", source_sizes)
+        except Exception as exc:  # one bad model icon must not stop the whole UI pack
+            log(f"  skip icon {mdl}: {type(exc).__name__}: {exc}")
+            img = None
         if img is not None:
             add_image("icon:" + label, img, 64, 64)
             found += 1
