@@ -127,9 +127,27 @@ def gather_plan(parts, num_lods):
     return plan
 
 
+def vertex_weights(v):
+    """(bone, weight) pairs for a fixture vertex: an int means one bone, a list of pairs up to 3."""
+    bone = v[8]
+    if isinstance(bone, (tuple, list)) and bone and isinstance(bone[0], (tuple, list)):
+        pairs = [(int(b), float(w)) for b, w in bone]
+    elif isinstance(bone, (tuple, list)):
+        pairs = [(int(b), 1.0) for b in bone]
+    else:
+        pairs = [(int(bone), 1.0)]
+    if not 1 <= len(pairs) <= 3:
+        raise AssertionError("fixture vertices support 1 to 3 bones")
+    return pairs
+
+
 def _pack_vertex(v):
-    x, y, z, u, vv, nx, ny, nz, bone = v
-    return (struct.pack("<3f", 1.0, 0.0, 0.0) + bytes((bone & 255, 0, 0, 1)) +
+    x, y, z, u, vv, nx, ny, nz, _bone = v[:9]
+    pairs = vertex_weights(v)
+    weights = [w for _b, w in pairs] + [0.0] * (3 - len(pairs))
+    bones = [b for b, _w in pairs] + [0] * (3 - len(pairs))
+    return (struct.pack("<3f", *weights[:3]) +
+            bytes((bones[0] & 255, bones[1] & 255, bones[2] & 255, len(pairs))) +
             struct.pack("<3f3f2f", x, y, z, nx, ny, nz, u, vv))
 
 
@@ -142,7 +160,8 @@ def build_mdl(version, parts, bones=None, checksum=0):
                 if mesh["material"] not in materials:
                     materials.append(mesh["material"])
                 for v in mesh["verts"]:
-                    max_bone = max(max_bone, v[8])
+                    for b, _w in vertex_weights(v):
+                        max_bone = max(max_bone, b)
     if bones is None:
         bones = [{"name": f"bone{i}", "parent": i - 1} for i in range(max_bone + 1)]
     check(len(bones) > max_bone, f"fixture needs at least {max_bone + 1} bones")

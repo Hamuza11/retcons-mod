@@ -1,9 +1,9 @@
 # Asset converter rewrite plan
 
-Status: in progress. The strict MDL/VVD/VTX readers and the dedicated first-person hand path are
-implemented with synthetic tests. The remaining phases (canonical mesh, texture pipeline, maps,
-packers, real-asset validation) are still pending; the old converter paths are only partially
-replaced.
+Status: in progress. The strict MDL/VVD/VTX readers, the canonical half-edge mesh pipeline and the
+dedicated first-person hand path are implemented with synthetic tests. The remaining phases
+(contact-sheet preview, texture pipeline, maps, packers/report, cutover, real-asset validation)
+are still pending; the old converter paths are only partially replaced.
 
 ## Progress
 
@@ -19,11 +19,20 @@ Done and tested on synthetic fixtures:
   `wrist`/`ulna` twist bones follow the matched forearm when the weapon skeleton lacks them),
   bind-matrix checks and no dropped or unposed arm vertices. `vmbuild.py` uses larger skin textures
   than weapon textures.
+- `model/` canonical mesh pipeline: welded positions plus per-triangle corners (normal, UV, colour,
+  up to three bone weights), material/body-part/LOD/bone-group data, strict validation
+  (`validate_mesh`, `validate_model_meshes`), half-edge topology with winding-aware edges and the
+  link condition, and a topology-safe simplifier. The simplifier locks open borders and rigid bone
+  seams, rejects flips, degenerate or duplicate triangles and non-manifold collapses, interpolates
+  UVs, normals, colours and all bone weights at the new point per triangle side, budgets connected
+  parts with protected role floors and returns a per-part `SimplifyReport`. The strict loader builds
+  canonical meshes per LOD, rejects a LOD that fails validation, and adapts to the legacy rigid
+  `ModelMesh`/`StudioModel` contract.
 - Tests: `tools/tests/test_source_readers.py`, `tools/tests/test_viewmodel_hands.py`,
-  `tools/tests/test_models.py`.
+  `tools/tests/test_models.py`, `tools/tests/test_mesh_core.py`.
 
-Not done yet: contact-sheet preview, canonical half-edge mesh with interpolated attributes and real
-skin weights, materials/textures pipeline, map split, pack manifests/cache/report, cutover.
+Not done yet: contact-sheet preview, materials/textures pipeline, map split, pack manifests/cache/
+report, cutover, real-asset validation.
 
 ## Goal
 
