@@ -44,14 +44,15 @@ class GoldSrcBsp:
     """The subset of bsp.Bsp that convert.py, geometry.py and collision.py use."""
 
     def __init__(self, path):
+        from .source.bsp import GoldsrcHeader
+
         with open(path, "rb") as f:
             self.raw = f.read()
         self.path = path
-        self.version = struct.unpack_from("<i", self.raw, 0)[0]
-        if self.version != BSP30:
-            raise ValueError(f"{path}: not a Half-Life BSP (version {self.version})")
+        self._header = GoldsrcHeader(self.raw, path)
+        self.version = self._header.version
         self.revision = 0
-        self.lumps = [struct.unpack_from("<ii", self.raw, 4 + i * 8) for i in range(15)]
+        self.lumps = self._header.lumps
         self._parse()
 
     def lump(self, i):
@@ -573,7 +574,7 @@ class WadMaterials:
                 a = np.asarray(img.convert("RGB").resize((8, 8)), np.float64).reshape(-1, 3).mean(axis=0) / 255.0
                 td.reflectivity = tuple(float(c) ** 2.2 for c in a)
 
-    def get(self, name):
+    def get(self, name, requester=""):
         key = name.lower()
         m = self._cache.get(key)
         if m is None:
@@ -602,7 +603,7 @@ class WadMaterials:
                 return _miptex_image(w.data, o, name.startswith("{"))
         return None
 
-    def load_texture(self, mat, max_dim):
+    def load_texture(self, mat, max_dim, requester=""):
         try:
             img = self._image(mat.base_texture or "")
         except (OSError, ValueError, struct.error):

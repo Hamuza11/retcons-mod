@@ -120,9 +120,12 @@ def collect(bsp, fs, out_pack_path, tier, log=print, tex_size=None):
         if e.get("classname") in ("prop_dynamic", "prop_dynamic_override") and path not in static_paths:
             posed.setdefault(path, e.get("DefaultAnim", "").strip())
 
-    budget = {"high": 500, "low": 180}[tier]
+    from .config import PRESETS, normalize_preset
+
+    preset_row = PRESETS[normalize_preset(tier)]["prop"]
+    budget = preset_row["static_max_tris"]
     found = build_pack(wanted, None, out_pack_path, tier, log=lambda *_: None, fs=fs, max_tris=budget,
-                       tex_size=tex_size or {"high": 64, "low": 32}[tier], posed=posed)
+                       tex_size=tex_size or preset_row["static_tex"], posed=posed)
     index = {path: v[0] for path, v in found.items()}
     mp = MapProps()
     mp.lib_count = len(index)

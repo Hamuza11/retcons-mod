@@ -7,37 +7,35 @@ import struct
 import time
 from collections import defaultdict
 
-import numpy as np
-from PIL import Image
-
-from . import entities, pspimage, staticprops
+from . import entities, staticprops
 from .bsp import (SURF_HINT, SURF_NODRAW, SURF_SKIP, SURF_SKY, SURF_SKY2D, SURF_TRIGGER, Bsp)
 from .collision import build_collision, leaves_touching_box
 from .collision import model_brushes as entities_model_brushes
-from .geometry import build_displacement, build_face, decode_lighting, make_ccw
+from .geometry import decode_lighting
+from .map.pvs import (build_pvs, code_rows, expected_visible_batches, spatial_pvs_map,
+                      verify_pvs_rows)
+from .map.textures import pack_map_textures, pack_skybox, tex_record_data
+from .map.validate import BspValidationError, validate_bsp, validate_goldsrc_bytes, validate_source_bytes
+from .map.world import (MAX_BATCH_VERTS, Batch, WorldBatches, build_face_mesh, collect_face_clusters,
+                        mesh_clusters, pack_batch)
+from .cache import BuildCache
+from .config import PRESETS, PRESET_ORDER, map_tiers
 from .materials import MaterialLoader
 from .pakpack import size_change
-from .pmap import BATCH_ALPHATEST, BATCH_NOCULL, BATCH_TRANSLUCENT, PmapWriter
+from .pmap import PmapWriter
+from .report import BuildReport, manifest_path, sha256_file
 from .vpk import GameFS
 
-TIERS = {
-    # tex: max texture size. grid_min/grid_max: tessellation range, chosen per face from how much its
-    # lighting varies. light_error: allowed vertex-lighting error (0-255). disp_power: max displacement detail.
-    "high": {"id": 1, "tex": 128, "grid_min": 128.0, "grid_max": 512.0, "light_error": 14.0, "disp_power": 3,
-             "cell": 1024.0, "fog_end": 6000.0, "sky": 256},
-    "low": {"id": 0, "tex": 64, "grid_min": 256.0, "grid_max": 1024.0, "light_error": 32.0, "disp_power": 2,
-            "cell": 2048.0, "fog_end": 4000.0, "sky": 64},
-}
+TIERS = map_tiers()
 
 # Half-Life: Source keeps the original game's textures: 8-bit, nearly all 256 or smaller, so they fit the
 # paletted format exactly and a whole map's worth is only 1-4MB. Maps from these games keep them at
 # full size (up to 512, on the PS2 256) instead of the tier's usual limit.
 FULL_RES_GAMES = {"hl1", "hl1mp", "valve", "gearbox", "bshift"}
-FULL_RES_TEX = {"high": 512, "low": 128}
-FULL_RES_PROP_TEX = {"high": 256, "low": 64}
+FULL_RES_TEX = {name: PRESETS[name]["map"]["full_tex"] for name in PRESET_ORDER}
+FULL_RES_PROP_TEX = {name: PRESETS[name]["map"]["full_prop_tex"] for name in PRESET_ORDER}
 
 SKIP_SURF = SURF_NODRAW | SURF_SKIP | SURF_SKY | SURF_SKY2D | SURF_HINT | SURF_TRIGGER
-MAX_BATCH_VERTS = 65535
 # GMod / HL2 spawn points first, then HL2DM, CS:S and TF2 team spawns
 SPAWN_CLASSES = ("info_player_start", "info_player_deathmatch", "info_player_combine", "info_player_rebel",
                  "info_player_counterterrorist", "info_player_terrorist", "info_player_teamspawn")
@@ -54,118 +52,6 @@ def _parse_vec(s, default=(0.0, 0.0, 0.0)):
         return tuple(v[:3]) if len(v) >= 3 else default
     except (AttributeError, ValueError):
         return default
-
-
-class Batch:
-    def __init__(self, mat):
-        self.mat = mat
-        self.cell = None  # (cell x, cell y, cell z), used to order PVS bits spatially
-        self.verts = []
-        self.vmap = {}
-        self.indices = []
-        self.clusters = set()
-        self.mins = [math.inf] * 3
-        self.maxs = [-math.inf] * 3
-
-
-def code_rows(data, row_bytes, count):
-    """PVSZ / SPVZ: visibility rows run-length coded, as the game unpacks them (map.c coded_row): a uint32 offset
-    per row, then the codes, where 0x00 n / 0xFF n stand for n of those bytes. Rows that are the same are kept
-    once (in an open map like gm_bigcity most of them see nearly everything, and its 7 MB table becomes 2-3)."""
-    head = bytearray(4 * count)
-    body = bytearray()
-    seen = {}
-    for c in range(count):
-        row = bytes(data[c * row_bytes:(c + 1) * row_bytes])
-        ofs = seen.get(row)
-        if ofs is None:
-            ofs = 4 * count + len(body)
-            seen[row] = ofs
-            i = 0
-            while i < len(row):
-                b = row[i]
-                if b in (0x00, 0xFF):
-                    j = i
-                    while j < len(row) and row[j] == b and j - i < 255:
-                        j += 1
-                    body += bytes((b, j - i))
-                    i = j
-                else:
-                    body.append(b)
-                    i += 1
-        struct.pack_into("<I", head, 4 * c, ofs)
-    return bytes(head + body)
-
-
-def spatial_pvs_map(batches):
-    """Maps batch index -> PVS bit position, ordered by cell Morton code then material.
-
-    Batches stay in texture order for drawing, but visibility bits are stored in spatial order so
-    nearby cells sit in the same words and coded rows compress with long runs."""
-    def coord(v):
-        return min(65535, max(0, int(v) + 32768))
-
-    def morton(cell):
-        x, y, z = (coord(c) for c in (cell or (0, 0, 0)))
-        code = 0
-        for bit in range(16):
-            code |= ((x >> bit) & 1) << (3 * bit)
-            code |= ((y >> bit) & 1) << (3 * bit + 1)
-            code |= ((z >> bit) & 1) << (3 * bit + 2)
-        return code
-
-    order = sorted(range(len(batches)), key=lambda i: (morton(getattr(batches[i], "cell", None)), batches[i].mat))
-    pvs_bit = [0] * len(batches)
-    for pos, bi in enumerate(order):
-        pvs_bit[bi] = pos
-    return pvs_bit
-
-
-def pack_batch(b, flags, first_vertex, first_index):
-    """Packs one batch as 16-byte vertices (16-bit UV, colour and position), indices and style records.
-
-    Quantized duplicate vertices collapse to one; triangles that become degenerate are dropped.
-    Returns (record_struct, vertex_bytes, index_bytes, style_records) where a style record is
-    (local_vertex, colour, style, dr, dg, db). """
-    extent = max(b.maxs[k] - b.mins[k] for k in range(3))
-    step = 1.0 / 16.0
-    while extent / step > 32000:
-        step *= 2.0
-    org = [math.floor(b.mins[k] / step) * step for k in range(3)]
-    us = [v[0] for v in b.verts]
-    vs = [v[1] for v in b.verts]
-    umin, vmin = math.floor(min(us)), math.floor(min(vs))
-    urange = max(max(us) - umin, 1e-3)
-    vrange = max(max(vs) - vmin, 1e-3)
-    local = {}
-    vert_bytes = bytearray()
-    remap = [0] * len(b.verts)
-    styles_out = []
-    for vi, (u, v, col, x, y, z, styles) in enumerate(b.verts):
-        qu = min(65535, max(0, int(round((u - umin) / urange * 32768.0))))
-        qv = min(65535, max(0, int(round((v - vmin) / vrange * 32768.0))))
-        qx = int(round((x - org[0]) / step))
-        qy = int(round((y - org[1]) / step))
-        qz = int(round((z - org[2]) / step))
-        key = (qu, qv, col, qx, qy, qz, styles)
-        li = local.get(key)
-        if li is None:
-            li = len(local)
-            local[key] = li
-            vert_bytes.extend(struct.pack("<2HI3hh", qu, qv, col, qx, qy, qz, 0))
-            for style, dr, dg, db in styles:
-                styles_out.append((li, col, style, dr, dg, db))
-        remap[vi] = li
-    idx = []
-    src = b.indices
-    for k in range(0, len(src) - 2, 3):
-        a, c, d = remap[src[k]], remap[src[k + 1]], remap[src[k + 2]]
-        if a == c or c == d or a == d:
-            continue
-        idx.extend((a, c, d))
-    rec = struct.pack("<3I2H6f3f2f2f3I", first_vertex, first_index, len(idx), b.mat, flags,
-                      *b.mins, *b.maxs, *org, umin, vmin, urange, vrange, int(step * 65536), 0, 0)
-    return rec, bytes(vert_bytes), struct.pack(f"<{len(idx)}H", *idx), styles_out
 
 
 def content_dirs_for(bsp_path):
@@ -214,16 +100,50 @@ def game_folder(bsp_path):
 
 
 def open_bsp(path):
-    """A Source map, or a Half-Life one dressed up as one (goldsrc.py)."""
+    """A validated Source map, or a Half-Life one dressed up as one (goldsrc.py)."""
     from .goldsrc import GoldSrcBsp, is_goldsrc
 
-    return GoldSrcBsp(path) if is_goldsrc(path) else Bsp(path)
+    with open(path, "rb") as f:
+        raw = f.read()
+    goldsrc = is_goldsrc(path)
+    if goldsrc:
+        validate_goldsrc_bytes(raw, path)
+    else:
+        validate_source_bytes(raw, path)
+    try:
+        bsp = GoldSrcBsp(path) if goldsrc else Bsp(path)
+    except BspValidationError:
+        raise
+    except (struct.error, IndexError, ValueError) as exc:
+        raise BspValidationError(f"{path}: {exc}") from exc
+    validate_bsp(bsp, path)
+    return bsp
 
 
-def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dirs=None, fallback_dirs=()):
+def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dirs=None, fallback_dirs=(),
+                report=None, cache=None):
     """content_dirs: folders searched before GMod's own files (default: the map's game, content_dirs_for);
-    fallback_dirs: after them (a Workshop map's mounted games, workshop.py)."""
+    fallback_dirs: after them (a Workshop map's mounted games, workshop.py).
+
+    A manifest is written beside the .pmap. When `cache` is given, unchanged inputs skip the build."""
     tier = dict(TIERS[tier_name])
+    pack_path = out_path[: -len(".pmap")] + ".ppak" if out_path.endswith(".pmap") else out_path + ".ppak"
+    fingerprint = None
+    cache_key = None
+    if cache is not None:
+        cache_key = f"map:{os.path.abspath(bsp_path)}:{tier_name}"
+        resolved_dirs = content_dirs_for(bsp_path) if content_dirs is None else content_dirs
+        fingerprint = cache.fingerprint([
+            cache.file_fingerprint([bsp_path]), tier_name, repr(sorted(tier.items())), game_folder(bsp_path),
+            repr(list(resolved_dirs)), repr(list(fallback_dirs)),
+        ])
+        hit = cache.should_skip(cache_key, fingerprint)
+        if hit is not None:
+            log(f"  cached {out_path}")
+            return hit.get("raw_size") or os.path.getsize(out_path)
+    own_report = report is None
+    if own_report:
+        report = BuildReport("map", preset=tier_name, output=out_path, command="convert")
     prop_tex = None
     if game_folder(bsp_path) in FULL_RES_GAMES:
         tier["tex"] = FULL_RES_TEX[tier_name]
@@ -234,18 +154,14 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
     fs = GameFS(gmod_root, content_dirs_for(bsp_path) if content_dirs is None else content_dirs, fallback_dirs)
     fs.set_pak(bsp.pakfile())
     # Half-Life maps bring their own textures (.wad); Source maps use .vmt/.vtf
-    mats = bsp.material_loader() if hasattr(bsp, "material_loader") else MaterialLoader(fs)
+    mats = bsp.material_loader() if hasattr(bsp, "material_loader") else MaterialLoader(fs, log=log)
 
     if bsp.lighting:
         faces, lighting = bsp.faces, decode_lighting(bsp.lighting)
     else:
         faces, lighting = (bsp.faces_hdr or bsp.faces), decode_lighting(bsp.lighting_hdr)
 
-    face_clusters = defaultdict(set)
-    for leaf in bsp.leafs:
-        if leaf.cluster >= 0:
-            for i in range(leaf.firstleafface, leaf.firstleafface + leaf.numleaffaces):
-                face_clusters[bsp.leaffaces[i]].add(leaf.cluster)
+    face_clusters = collect_face_clusters(bsp)
 
     # World faces, plus faces of static brush entities (func_brush, ...) placed at their origin.
     # Moving entities (doors, buttons, fans) get batches of their own in local space.
@@ -260,11 +176,7 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
                 and not entities.starts_off(e) and e.get("classname") not in entities.HIDDEN):
             jobs.append((idx, (0.0, 0.0, 0.0) if idx in moving_slot else _parse_vec(e.get("origin", ""))))
 
-    mat_index = {}
-    mat_list = []
-    batches = {}
-    ent_batches = defaultdict(dict)  # moving entity slot -> {material: Batch}
-    stats = {"faces": 0, "disp": 0, "tris": 0}
+    wb = WorldBatches(tier["cell"])
 
     for model_idx, offset in jobs:
         model = bsp.models[model_idx]
@@ -276,161 +188,33 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
             ti = bsp.texinfo[f.texinfo]
             if ti.flags & SKIP_SURF:
                 continue
-            name = bsp.texdata[ti.texdata].name
+            td = bsp.texdata[ti.texdata]
+            name = td.name
             lname = name.lower()
             if lname.startswith("tools/"):
                 continue
-            mat = mats.get(name)
+            mat = mats.get(name, requester=bsp_path)
 
             if f.dispinfo >= 0:
-                mesh = build_displacement(bsp, f, lighting, tier["disp_power"])
-                stats["disp"] += 1
-            else:
-                mesh = build_face(bsp, f, lighting, tier["grid_min"], tier["grid_max"], tier["light_error"], offset)
-            make_ccw(bsp, f, mesh)
+                wb.stats["disp"] += 1
+            mesh = build_face_mesh(bsp, f, lighting, tier, offset)
             if not mesh.tris:
                 continue
-            stats["faces"] += 1
+            wb.stats["faces"] += 1
+            clusters = mesh_clusters(bsp, fi, model_idx, mesh, face_clusters)
+            mi = wb.material(name, mat, td)
+            wb.add_face(mesh, fi, model_idx, mi, clusters, ent_slot)
 
-            clusters = face_clusters.get(fi) if model_idx == 0 else None
-            if not clusters:
-                xs = [v[3] for v in mesh.verts]
-                ys = [v[4] for v in mesh.verts]
-                zs = [v[5] for v in mesh.verts]
-                leaves = []
-                leaves_touching_box(bsp, bsp.models[0].headnode, (min(xs), min(ys), min(zs)),
-                                     (max(xs), max(ys), max(zs)), leaves)
-                clusters = {bsp.leafs[l].cluster for l in leaves if bsp.leafs[l].cluster >= 0}
+    log(f"  {wb.stats['faces']} faces ({wb.stats['disp']} displacements) -> {wb.stats['tris']} triangles, "
+        f"{len(wb.batches)} batches, {len(wb.mat_list)} materials  [{time.time() - t0:.1f}s]")
 
-            mi = mat_index.get(lname)
-            if mi is None:
-                mi = len(mat_list)
-                mat_index[lname] = mi
-                mat_list.append((mat, bsp.texdata[ti.texdata]))
-
-            cell = tier["cell"]
-            for tri in mesh.tris:
-                if ent_slot is not None:
-                    eb = ent_batches[ent_slot]
-                    b = eb.get(mi)
-                    if b is None:
-                        b = eb[mi] = Batch(mi)
-                else:
-                    cx = sum(mesh.verts[i][3] for i in tri) / 3.0
-                    cy = sum(mesh.verts[i][4] for i in tri) / 3.0
-                    cz = sum(mesh.verts[i][5] for i in tri) / 3.0
-                    key = (mi, int(math.floor(cx / cell)), int(math.floor(cy / cell)), int(math.floor(cz / cell)))
-                    b = batches.get(key)
-                    if b is None or len(b.verts) > MAX_BATCH_VERTS - 3:
-                        if b is not None:
-                            # Batch full: retire it under a unique key and start a fresh one.
-                            batches[key + (len(batches),)] = b
-                        b = Batch(mi)
-                        b.cell = key[1:4]
-                        batches[key] = b
-                for li in tri:
-                    vk = (fi, model_idx, li)
-                    bi = b.vmap.get(vk)
-                    if bi is None:
-                        bi = len(b.verts)
-                        b.vmap[vk] = bi
-                        v = mesh.verts[li]
-                        b.verts.append(v)
-                        for k in range(3):
-                            b.mins[k] = min(b.mins[k], v[3 + k])
-                            b.maxs[k] = max(b.maxs[k], v[3 + k])
-                    b.indices.append(bi)
-                b.clusters |= clusters
-                stats["tris"] += 1
-
-    log(f"  {stats['faces']} faces ({stats['disp']} displacements) -> {stats['tris']} triangles, "
-        f"{len(batches)} batches, {len(mat_list)} materials  [{time.time() - t0:.1f}s]")
-
-    # Textures
-    tex_records = []
-    txdt = bytearray()
-    mat_flags = []
-    missing = 0
-    for mat, td in mat_list:
-        keep_alpha = mat.alphatest or mat.translucent
-        img = mats.load_texture(mat, tier["tex"]) if not mat.water else None
-        if mat.water:
-            # Water: the material's $fogcolor (e.g. "{38 52 46}") tinted see-through
-            fc = mat.params.get("$fogcolor", "")
-            nums = [float(x) for x in fc.replace("{", " ").replace("}", " ").replace("[", " ").replace("]", " ").split()
-                    if x.replace(".", "", 1).isdigit()]
-            if len(nums) >= 3:
-                rgb = [v * 255 if max(nums[:3]) <= 1.0 else v for v in nums[:3]]
-                rgb = [min(255, c * 1.6 + 30) for c in rgb]  # fog colours are dark; brighten for a surface
-            else:
-                rgb = [min(255, (c ** (1 / 2.2)) * 255) for c in td.reflectivity]
-            pt = pspimage.solid(rgb, 150)
-        elif img is None:
-            missing += 1
-            pt = pspimage.solid([min(255, (c ** (1 / 2.2)) * 255) for c in td.reflectivity])
-        else:
-            pt = pspimage.convert(img, tier["tex"], keep_alpha)
-        flags = 0
-        if mat.alphatest:
-            flags |= BATCH_ALPHATEST
-        if mat.translucent or mat.water:
-            flags |= BATCH_TRANSLUCENT
-        if mat.nocull or mat.water:  # water is also seen from underneath
-            flags |= BATCH_NOCULL
-        mat_flags.append(flags)
-
-        clut_ofs = len(txdt)
-        txdt += pt.clut
-        level_ofs = []
-        for lvl in pt.levels:
-            txdt += b"\0" * ((-len(txdt)) % 16)
-            level_ofs.append(len(txdt))
-            txdt += lvl
-        txdt += b"\0" * ((-len(txdt)) % 16)
-        tex_records.append((pt.width, pt.height, len(pt.levels), flags, clut_ofs, level_ofs))
-    tex_bytes = sum(len(x) for x in [txdt])
-    log(f"  textures: {len(tex_records)} ({missing} missing, flat colour used), {tex_bytes / 1024:.0f} KB")
-
-    # 2D skybox: six faces in Quake/Source order rt bk lf ft up dn, appended after the map's textures.
-    # GMod's "painted" sky is drawn from env_skypaint colours instead.
-    sky_first = -1
-    sky_horizon = None  # average colour just above the horizon, used for fog so distant walls blend in
-    skyname = (ents[0].get("skyname", "") if ents else "").lower()
-    if skyname and skyname != "painted":
-        faces_img = []
-        for suffix in ("rt", "bk", "lf", "ft", "up", "dn"):
-            mat = mats.get(f"skybox/{skyname}{suffix}")
-            img = mats.load_texture(mat, tier["sky"])
-            if img is None and suffix == "dn" and faces_img:
-                # Many skies skip the bottom face: fill it with the sides' lowest colour
-                low = np.array(faces_img[0].convert("RGB"))[-4:].reshape(-1, 3).mean(axis=0)
-                img = Image.new("RGBA", (64, 64), tuple(int(c) for c in low) + (255,))
-            if img is None:
-                faces_img = None
-                break
-            faces_img.append(img)
-        if faces_img:
-            band = [np.array(f.convert("RGB").resize((32, 32)))[14:20].reshape(-1, 3) for f in faces_img[:4]]
-            sky_horizon = tuple(float(c) / 255.0 for c in np.concatenate(band).mean(axis=0))
-            sky_first = len(tex_records)
-            for img in faces_img:
-                pt = pspimage.convert(img.convert("RGB").convert("RGBA"), tier["sky"], False, max_levels=2)
-                clut_ofs = len(txdt)
-                txdt += pt.clut
-                level_ofs = []
-                for lvl in pt.levels:
-                    txdt += b"\0" * ((-len(txdt)) % 16)
-                    level_ofs.append(len(txdt))
-                    txdt += lvl
-                txdt += b"\0" * ((-len(txdt)) % 16)
-                tex_records.append((pt.width, pt.height, len(pt.levels), 0, clut_ofs, level_ofs))
-            log(f"  skybox: {skyname}")
-        else:
-            log(f"  skybox: {skyname} not found, using a gradient")
+    # Textures and 2D skybox
+    tex_records, txdt, mat_flags, _missing = pack_map_textures(mats, wb.mat_list, tier, bsp_path, log)
+    sky_first, sky_horizon = pack_skybox(mats, ents, bsp_path, tier, log, tex_records, txdt)
 
     # Batches sorted so the PSP switches texture as rarely as possible; translucent last.
-    blist = sorted(batches.values(), key=lambda b: (bool(mat_flags[b.mat] & BATCH_TRANSLUCENT), b.mat,
-                                                    b.mins[0], b.mins[1], b.mins[2]))
+    blist = wb.sorted_batches(mat_flags)
+    ent_batches = wb.ent_batches
     vert_data = bytearray()
     idx_data = bytearray()
     batch_data = bytearray()
@@ -465,7 +249,6 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
         ent_batch_ranges[slot] = (first, neb - first)
 
     # Static props and physics props placed in the map: their own model pack next to the map
-    pack_path = out_path[: -len(".pmap")] + ".ppak" if out_path.endswith(".pmap") else out_path + ".ppak"
     mprops = staticprops.collect(bsp, fs, pack_path, tier_name, log, tex_size=prop_tex)
     # Solid props collide as their .phy's convex pieces (so a door frame leaves its doorway open),
     # or as a box when the model has none
@@ -502,31 +285,20 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
                     prop_boxes.append((axes, o, box[0], box[1]))
 
     # Per-cluster visibility as bitsets over batches
-    num_clusters = bsp.num_clusters()
-    row_words = (len(blist) + 31) // 32
-    cluster_batches = defaultdict(list)
-    for bi, b in enumerate(blist):
-        for c in b.clusters:
-            cluster_batches[c].append(bi)
-    pvs_data = bytearray()
-    vis_counts = []
-    for c in range(num_clusters):
-        row = [0] * row_words
-        visible = bsp.cluster_pvs(c) or set()
-        count = 0
-        seen = set()
-        for vc in visible:
-            for bi in cluster_batches.get(vc, ()):
-                if bi not in seen:
-                    seen.add(bi)
-                    bit = pvs_bit[bi]
-                    row[bit >> 5] |= 1 << (bit & 31)
-                    count += 1
-        vis_counts.append(count)
-        pvs_data += struct.pack(f"<{row_words}I", *row)
+    pvs = build_pvs(bsp, blist, pvs_bit)
+    num_clusters = pvs.num_clusters
+    row_words = pvs.row_words
+    pvs_data = pvs.data
+    vis_counts = pvs.counts
+    try:
+        verify_pvs_rows(pvs.coded, pvs.row_bytes, num_clusters, pvs_bit,
+                        expected_visible_batches(bsp, blist))
+    except ValueError as exc:
+        raise BspValidationError(f"{bsp_path}: PVS verification failed: {exc}") from exc
     if vis_counts:
         log(f"  PVS: {num_clusters} clusters, visible batches avg {sum(vis_counts) / len(vis_counts):.0f}"
             f" max {max(vis_counts)} of {len(blist)}")
+        log(f"  PVS check: {num_clusters} cluster rows match source visibility")
 
     # Static props: per-cluster visibility bitsets too
     sprp_data = b""
@@ -764,14 +536,27 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
     w.add("LSTP", lstp_data, 64)
     w.add("SKYT", struct.pack("<i", sky_first), 1)
 
-    base = w.section_offset("TXDT")
-    tex_data = bytearray()
-    for width, height, levels, flags, clut_ofs, level_ofs in tex_records:
-        lv = [base + o for o in level_ofs] + [0] * (5 - len(level_ofs))
-        tex_data += struct.pack("<HHBBHI5I", width, height, levels, flags, 0, base + clut_ofs, *lv)
-    w.replace("TEXS", tex_data)
+    w.replace("TEXS", tex_record_data(w, tex_records))
 
     w.write(out_path)
     log(f"  wrote {out_path}: {size_change(w.raw_size, w.stored_size)}  (verts {nverts}, tris {nidx // 3})"
         f"  [{time.time() - t0:.1f}s]")
+    if own_report:
+        warnings = []
+        tex_report = getattr(mats, "report", None)
+        if tex_report is not None:
+            warnings = [f"{issue.kind}: {issue.message}" for issue in tex_report.issues]
+        try:
+            source_hash = sha256_file(bsp_path)
+            original_bytes = os.path.getsize(bsp_path)
+        except OSError:
+            source_hash, original_bytes = None, 0
+        report.add(bsp_path, original_bytes=original_bytes, converted_bytes=w.stored_size,
+                   hash=source_hash, lod=tier_name, triangles=nidx // 3, warnings=warnings,
+                   output=out_path, vertices=nverts, batches=len(blist), materials=len(tex_records))
+        report.write()
+        report.log_summary(log)
+    if cache is not None:
+        outputs = [out_path, manifest_path(out_path)] + ([pack_path] if os.path.isfile(pack_path) else [])
+        cache.record(cache_key, fingerprint, outputs, raw_size=w.raw_size)
     return w.raw_size

@@ -1,9 +1,10 @@
 # Asset converter rewrite plan
 
-Status: in progress. The strict MDL/VVD/VTX readers, the canonical half-edge mesh pipeline and the
-dedicated first-person hand path are implemented with synthetic tests. The remaining phases
-(contact-sheet preview, texture pipeline, maps, packers/report, cutover, real-asset validation)
-are still pending; the old converter paths are only partially replaced.
+Status: implemented, with synthetic tests passing. The active converter commands use the strict
+source readers, canonical mesh pipeline, materials/texture pipeline, split map builder, contact-sheet
+preview, presets, manifests, build cache and atomic writers. Real Source/GMod assets and a PSP or
+PPSSPP run were not available here, so real-asset quality, map size/RAM and on-device rendering
+remain unverified. Old module names are kept as compatibility facades.
 
 ## Progress
 
@@ -28,11 +29,38 @@ Done and tested on synthetic fixtures:
   parts with protected role floors and returns a per-part `SimplifyReport`. The strict loader builds
   canonical meshes per LOD, rejects a LOD that fails validation, and adapts to the legacy rigid
   `ModelMesh`/`StudioModel` contract.
-- Tests: `tools/tests/test_source_readers.py`, `tools/tests/test_viewmodel_hands.py`,
-  `tools/tests/test_models.py`, `tools/tests/test_mesh_core.py`.
+- `source/vtf.py` and `source/vmt.py`: strict VTF reader (versions 7.0-7.5, all listed image formats,
+mip/frame/face/slice bounds, resource offsets) and strict VMT KeyValues reader. `texture/` splits
+colour transfer and CIE Lab, linear-light premultiplied resizing, linear mip chains, perceptual
+alpha-aware palette quantisation to PSP T8 swizzled/CLUT output, and role/screen-area texture size
+selection. `materials.py` resolves VMT patches, flags, tint and alpha, caches decoded textures by
+VTF content hash, and records every missing/bad material and texture with its requester. Old
+`vtf.py`, `pspimage.py` and material helpers stay as compatibility facades.
+- `source/vpk.py`, `source/bsp.py` and `source/audio.py`: strict VPK v1/v2 directory and data-range
+  checks, Source BSP v19-21 and GoldSrc v30 header/lump checks (including LZMA size checks), and
+  strict WAV chunk/format/PCM/float/ADPCM decoding. `vpk.py`, `bsp.py`, `goldsrc.py` and `sounds.py`
+  keep their public names and old `None`-on-unsupported WAV wrapper while using the strict readers.
+- `preview.py`: software-rasterized contact sheet for idle, draw, fire and reload poses with merged
+  arms, labelled placeholders for missing actions, and the `preview` CLI command.
+- `map/` split: `pvs.py`, `validate.py`, `world.py` and `textures.py` behind the `convert.py`
+  orchestrator. BSP validation checks lump bounds, indices, lightmap offsets, leaf clusters, topology,
+  entity model indices and visibility rows. PVS rows are built over the spatial bit map and checked
+  against the source cluster visibility before writing. PMAP v7 layout is unchanged.
+- `config.py`, `report.py`, `cache.py`: presets `ultra-low`, `low`, `balanced`, `high`; atomic
+  JSON manifest schema 1 (`<output>.manifest.json`) with per-asset sizes, hashes, LODs, warnings,
+  skips and validated summary totals; whole-build content-hash cache (`.bspconv-cache.json`) that
+  skips only when inputs and recorded outputs still match. `PmapWriter` validates sections before
+  compression. `convert`, `props`, `npcs`, `vmodels`, `sounds`, `extras`, `ui`, `workshop` and
+  `packdata` use the report/cache and atomic writers where they produce outputs.
+- Tests: `tools/tests/run_all.py` runs every test file. New coverage is in
+  `test_source_formats.py`, `test_preview.py`, `test_map_pipeline.py`, `test_build_report.py` and
+  `test_texture_pipeline.py`, along with the earlier reader, mesh and view-model tests.
+- Placeholder fixtures: `tools/tests/make_smoke_data.py` still writes synthetic data (no Valve
+  content), and `tools/tests/run_all.py` is the single test entry point.
 
-Not done yet: contact-sheet preview, materials/textures pipeline, map split, pack manifests/cache/
-report, cutover, real-asset validation.
+Not verified here: real Source/GMod asset comparisons, real map sizes/PVS behavior, preview quality
+on real hands, and PSP/PPSSPP memory or render checks. The acceptance gates for those need local
+game files and a PSP or emulator; the build report records measured sizes when run locally.
 
 ## Goal
 
@@ -216,26 +244,23 @@ Keep the current PMAP layout and writer rules, including PMAP v7's required `PVS
 Each phase ends with tests and a short report. No phase is accepted on synthetic tests alone when a
 real asset sample is available.
 
-1. **Freeze and harness.** Save current outputs for a small fixture set, define the manifest schema
-   and validators, and add a converter test entry point. Keep the old converter callable for output
-   comparison.
-2. **Source readers.** Replace MDL, VVD, VTX, VTF, VMT, BSP, VPK and audio parsing. Add fixtures for
-   MDL v44/v48/v49, VVD fixups, both VTX header sizes, strip and triangle-list paths, and truncated
-   inputs.
-3. **Mesh core.** Add the canonical mesh, topology-safe simplifier, LOD validator and per-part
-   budgets. Port props and extras first, then compare old and new output.
-4. **View models and hands.** Build the separate view-model path, bone merge, animation bake and
-   contact-sheet preview. Tune low-tier budgets and skin texture sizes from measurements on PSP or
-   PPSSPP.
-5. **Materials and textures.** Replace decode, mip, palette and importance code. Check view-model,
-   map and prop texture totals.
-6. **Maps.** Split the map builder into modules, add strict validation and PVS checks, and measure
-   `gm_construct`, `gm_bigcity` and Workshop maps in both tiers.
-7. **Packers and CLI.** Add presets, manifest, cache, atomic writes and size report while keeping the
-   old commands and PSP formats.
-8. **Cutover.** Run old and new converters on the same inputs, compare validation results and sizes,
-   fix differences, then remove the old modules. Update README, STORAGE and CHANGELOG with the new
-   commands and measured results.
+1. **Freeze and harness.** Done on synthetic tests: manifest schema/validators and `run_all.py` test
+   entry point are in place.
+2. **Source readers.** Done with strict MDL, VVD, VTX, VTF, VMT, BSP, VPK and WAV readers and
+   truncated-input tests.
+3. **Mesh core.** Done on synthetic tests: canonical mesh, topology-safe simplifier, LOD validator
+   and per-part budgets are used by props, NPCs and view models.
+4. **View models and hands.** Done on synthetic tests: separate path, bone merge, animation bake and
+   contact-sheet preview. Real PSP/PPSSPP tuning is unverified.
+5. **Materials and textures.** Done on synthetic tests: decode, mip, palette, importance and
+   content-hash cache. Real texture-total measurements are unverified.
+6. **Maps.** Done on synthetic tests: split map modules, strict validation and PVS checks. Real map
+   size/RAM measurements are unverified.
+7. **Packers and CLI.** Done: presets, manifest, cache, atomic writes and size report while keeping
+   the old commands, `--tier` behavior and PSP formats.
+8. **Cutover.** Active command paths use the new pipeline; old module names remain as compatibility
+   facades instead of being deleted. README, STORAGE and CHANGELOG are updated. Real old-vs-new
+   asset comparison was not possible here.
 
 ## Acceptance gates
 

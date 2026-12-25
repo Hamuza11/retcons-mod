@@ -1,87 +1,12 @@
-"""Reader for Valve VPK archives (v1 and v2), the packed asset files that ship with Source games."""
+"""Reader for Valve VPK archives (v1 and v2), the packed asset files that ship with Source games.
+
+The strict VPK parser lives in `source/vpk.py`; this module keeps the public
+`Vpk`/`VpkEntry` names and the game search path (`GameFS`).
+"""
 
 import os
-import struct
 
-VPK_SIGNATURE = 0x55AA1234
-DIR_ARCHIVE = 0x7FFF
-
-
-class VpkEntry:
-    __slots__ = ("crc", "preload", "archive", "offset", "length")
-
-    def __init__(self, crc, preload, archive, offset, length):
-        self.crc = crc
-        self.preload = preload
-        self.archive = archive
-        self.offset = offset
-        self.length = length
-
-
-class Vpk:
-    """Read-only view of one `<name>_dir.vpk` and its numbered `<name>_NNN.vpk` data files."""
-
-    def __init__(self, dir_path):
-        self.dir_path = dir_path
-        self.prefix = dir_path[: -len("_dir.vpk")] if dir_path.endswith("_dir.vpk") else None
-        self.entries = {}
-        self._parse()
-
-    def _parse(self):
-        with open(self.dir_path, "rb") as f:
-            data = f.read()
-        sig, version, tree_size = struct.unpack_from("<III", data, 0)
-        if sig != VPK_SIGNATURE:
-            raise ValueError(f"{self.dir_path}: not a VPK file")
-        header_size = 12 if version == 1 else 28
-        self.data_start = header_size + tree_size
-
-        pos = header_size
-
-        def read_str():
-            nonlocal pos
-            end = data.index(b"\0", pos)
-            s = data[pos:end].decode("latin-1")
-            pos = end + 1
-            return s
-
-        while True:
-            ext = read_str()
-            if not ext:
-                break
-            while True:
-                path = read_str()
-                if not path:
-                    break
-                while True:
-                    name = read_str()
-                    if not name:
-                        break
-                    crc, preload_len, archive, offset, length, term = struct.unpack_from("<IHHIIH", data, pos)
-                    pos += 18
-                    if term != 0xFFFF:
-                        raise ValueError(f"{self.dir_path}: corrupt directory entry for {name}")
-                    preload = data[pos : pos + preload_len]
-                    pos += preload_len
-                    full = f"{name}.{ext}" if path.strip() == "" else f"{path}/{name}.{ext}"
-                    self.entries[full.lower()] = VpkEntry(crc, preload, archive, offset, length)
-
-    def __contains__(self, path):
-        return _norm(path) in self.entries
-
-    def read(self, path):
-        e = self.entries.get(_norm(path))
-        if e is None:
-            return None
-        if e.length == 0:
-            return e.preload
-        if e.archive == DIR_ARCHIVE:
-            archive_path, offset = self.dir_path, self.data_start + e.offset
-        else:
-            archive_path, offset = f"{self.prefix}_{e.archive:03d}.vpk", e.offset
-        with open(archive_path, "rb") as f:
-            f.seek(offset)
-            return e.preload + f.read(e.length)
+from .source.vpk import DIR_ARCHIVE, VPK_SIGNATURE, Vpk, VpkEntry, VpkError, read_vpk
 
 
 def _norm(path):
@@ -150,3 +75,6 @@ class GameFS:
             if d is not None:
                 return d
         return None
+
+
+__all__ = ["DIR_ARCHIVE", "GameFS", "VPK_SIGNATURE", "Vpk", "VpkEntry", "VpkError", "read_vpk"]

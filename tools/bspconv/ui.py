@@ -18,6 +18,7 @@ from PIL import Image, ImageFont
 from . import pspimage
 from .pakpack import pack_bytes, size_change
 from .pmap import PmapWriter
+from .report import BuildReport, atomic_write
 from .vpk import GameFS
 from .vtf import Vtf
 
@@ -105,10 +106,12 @@ def build_font(kind, size):
     return width, height, ascent + descent, ascent, data, glyphs
 
 
-def _load_image(fs, path):
+def _load_image(fs, path, sizes=None):
     data = fs.read(path)
     if data is None:
         return None
+    if sizes is not None:
+        sizes.append(len(data))
     if path.endswith(".vtf"):
         v = Vtf(data)
         return v.decode(0)
@@ -126,10 +129,12 @@ def _fit_pow2(img, max_w, max_h):
     return canvas, w, h
 
 
-def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
+def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None, report=None, cache=None):
     """props: (model path, label) for the spawn menu; maps: map names that may need thumbnails;
-    thumb_files: {map name: a .png} for maps whose picture isn't in GMod's files (Workshop maps')."""
+    thumb_files: {map name: a .png} for maps whose picture isn't in GMod's files (Workshop maps').
+    A manifest is written beside ui.pak with the UI and thumbnail sizes."""
     fs = GameFS(gmod_root)
+    source_sizes = []
     data = bytearray()
 
     def blob(b):
@@ -142,6 +147,10 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
     font_recs = []
     glyph_bytes = bytearray()
     for kind, size in FONTS:
+        try:
+            source_sizes.append(os.path.getsize(_font_path(kind)))
+        except OSError:
+            pass
         w, h, line, ascent, atlas, glyphs = build_font(kind, size)
         font_recs.append((w, h, line, ascent, blob(atlas), len(glyph_bytes)))
         for g in glyphs:
@@ -171,13 +180,13 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
                 game_fs[game] = (gfs, MaterialLoader(gfs))
             img = render_icon(*game_fs[game], mdl, skin=item[3] if len(item) > 3 else 0, decimate="qem")
         else:
-            img = _load_image(fs, "materials/spawnicons/" + mdl[:-4] + ".png")
+            img = _load_image(fs, "materials/spawnicons/" + mdl[:-4] + ".png", source_sizes)
         if img is not None:
             add_image("icon:" + label, img, 64, 64)
             found += 1
     weapons = 0
     for wid, ent in WEAPON_ICONS:
-        img = _load_image(fs, f"materials/entities/{ent}.png")
+        img = _load_image(fs, f"materials/entities/{ent}.png", source_sizes)
         if img is not None:
             add_image("icon:weapon:" + wid, img, 64, 64)
             weapons += 1
@@ -188,8 +197,12 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
     for name in maps:
         # Half-Life's maps (hl1_<name>) look like Half-Life: Source's of the same name
         src = name[4:] if name.startswith("hl1_") else name
-        img = _load_image(fs, f"maps/thumb/{name}.png") or _load_image(fs, f"maps/thumb/{src}.png")
+        img = _load_image(fs, f"maps/thumb/{name}.png", source_sizes) or _load_image(fs, f"maps/thumb/{src}.png", source_sizes)
         if img is None and thumb_files and name in thumb_files:
+            try:
+                source_sizes.append(os.path.getsize(thumb_files[name]))
+            except OSError:
+                pass
             img = Image.open(thumb_files[name]).convert("RGBA")
         if img is None:
             # Team Fortress 2's maps: the picture from its own map menu
@@ -197,7 +210,7 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
                 from .steam import game_dir
 
                 tf_fs = GameFS(gmod_root, [game_dir("Team Fortress 2/tf"), game_dir("Team Fortress 2/hl2")])
-            img = _load_image(tf_fs, f"materials/vgui/maps/menu_thumb_{name}.vtf")
+            img = _load_image(tf_fs, f"materials/vgui/maps/menu_thumb_{name}.vtf", source_sizes)
         if img is not None:
             sq = Image.new("RGBA", (128, 128), (0, 0, 0, 255))
             fit, w_, h_ = _fit_pow2(img.convert("RGBA"), 128, 128)
@@ -206,17 +219,17 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
             thumbs.append((name, pt.clut + pt.levels[0]))
     thumbs_path = os.path.join(os.path.dirname(out_path), "thumbs.pak")
     packed_thumbs = [(name, pack_bytes(data_)) for name, data_ in thumbs]
-    with open(thumbs_path, "wb") as f:
-        # PTH2: header, then per thumbnail {char map[32]; u32 offset; u32 stored size}, then the blobs
-        # (psp/src/ui.c). The older PTHB layout still loads.
-        f.write(struct.pack("<4sIII", b"PTH2", len(packed_thumbs), 0, 0))
-        ofs = 16 + 40 * len(packed_thumbs)
-        table = bytearray()
-        for name, packed in packed_thumbs:
-            table += struct.pack("<32sII", name.encode("latin-1")[:31], ofs, len(packed))
-            ofs += len(packed)
-        f.write(table)
-        f.write(b"".join(blob for _name, blob in packed_thumbs))
+    thumbs_bytes = bytearray(struct.pack("<4sIII", b"PTH2", len(packed_thumbs), 0, 0))
+    ofs = 16 + 40 * len(packed_thumbs)
+    table = bytearray()
+    for name, packed in packed_thumbs:
+        table += struct.pack("<32sII", name.encode("latin-1")[:31], ofs, len(packed))
+        ofs += len(packed)
+    thumbs_bytes += table
+    thumbs_bytes += b"".join(blob for _name, blob in packed_thumbs)
+    # PTH2: header, then per thumbnail {char map[32]; u32 offset; u32 stored size}, then the blobs
+    # (psp/src/ui.c). The older PTHB layout still loads.
+    atomic_write(thumbs_path, bytes(thumbs_bytes))
     # The menus' logo: the game's own (brand.py), not another game's
     from .brand import draw_logo
 
@@ -226,7 +239,7 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
     # HL2's DecalModulate does), so each is laid on neutral grey first: grey leaves the wall as it is
     decals = 0
     for name, path, size in DECALS:
-        img = _load_image(fs, f"materials/{path}.vtf")
+        img = _load_image(fs, f"materials/{path}.vtf", source_sizes)
         if img is None:
             continue
         flat = Image.new("RGBA", img.size, (128, 128, 128, 255))
@@ -249,3 +262,14 @@ def build_ui(gmod_root, props, maps, out_path, log=print, thumb_files=None):
                                for n, tw, th, iw, ih, co, do in images))
     w.write(out_path)
     log(f"  wrote {out_path}: {size_change(w.raw_size, w.stored_size)}")
+    own_report = report is None
+    if own_report:
+        report = BuildReport("ui", preset=None, output=out_path, command="ui")
+    original = sum(source_sizes)
+    converted = os.path.getsize(out_path) + os.path.getsize(thumbs_path)
+    report.add(out_path, original_bytes=original, converted_bytes=converted, hash=None, warnings=[],
+               output=out_path, fonts=len(FONTS), spawn_icons=found, weapon_icons=weapons,
+               map_thumbnails=len(thumbs), decals=decals)
+    if own_report:
+        report.write()
+        report.log_summary(log)

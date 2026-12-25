@@ -1,68 +1,17 @@
-"""Resolves map material names to base textures and render flags, by reading VMT files."""
+"""Resolves material names to base textures and render flags by reading VMT files.
+
+One loader resolves VMT patches, reads the strict VMT/VTF readers, caches decoded
+textures by content hash, and records every missing or bad material and texture
+with the model or map that asked for it.
+"""
 
 import re
 
-from .vtf import Vtf
+from PIL import Image
 
-
-def parse_keyvalues(text):
-    """Minimal KeyValues parser. Returns nested dicts with lower-cased keys; first value wins."""
-    tokens = _tokenize(text)
-    pos = 0
-
-    def parse_block():
-        nonlocal pos
-        out = {}
-        while pos < len(tokens):
-            tok = tokens[pos]
-            if tok == "}":
-                pos += 1
-                return out
-            key = tok.lower()
-            pos += 1
-            if pos >= len(tokens):
-                break
-            if tokens[pos] == "{":
-                pos += 1
-                val = parse_block()
-            else:
-                val = tokens[pos]
-                pos += 1
-                # Platform conditionals such as [$X360] trail the value. Skip them.
-                if pos < len(tokens) and tokens[pos].startswith("[") and tokens[pos].endswith("]"):
-                    pos += 1
-            out.setdefault(key, val)
-        return out
-
-    return parse_block()
-
-
-def _tokenize(text):
-    toks = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c in " \t\r\n":
-            i += 1
-        elif c == "/" and i + 1 < n and text[i + 1] == "/":
-            j = text.find("\n", i)
-            i = n if j < 0 else j + 1
-        elif c in "{}":
-            toks.append(c)
-            i += 1
-        elif c == '"':
-            j = text.find('"', i + 1)
-            if j < 0:
-                j = n
-            toks.append(text[i + 1 : j])
-            i = j + 1
-        else:
-            j = i
-            while j < n and text[j] not in " \t\r\n{}\"":
-                j += 1
-            toks.append(text[i:j])
-            i = j
-    return toks
+from .source.vmt import SourceFormatError, parse_keyvalues, read_vmt
+from .source.vtf import Vtf
+from .texture.loader import TextureCache, TextureReport
 
 
 class Material:
@@ -77,6 +26,7 @@ class Material:
         self.tint = None         # (r, g, b) multipliers 0..1 from $color / $color2
         self.alpha = 1.0         # alpha multiplier from $alpha
         self.params = {}
+        self.error = None        # why the material could not be resolved
 
 
 def _truthy(v):
@@ -132,100 +82,161 @@ def _vmt_path(value):
     return "/".join(parts)
 
 
+def _asked(requester):
+    return f" (asked by {requester})" if requester else ""
+
+
 class MaterialLoader:
-    def __init__(self, fs):
+    def __init__(self, fs, report=None, log=print):
         self.fs = fs
+        self.report = report if report is not None else TextureReport()
+        self.texture_cache = TextureCache()
         self._cache = {}
+        self._log = log
+
+    def _emit(self, kind, name, requester, message):
+        issue = self.report.add(kind, name, requester, message)
+        if issue is not None and self._log is not None:
+            self._log(f"  warning: {message}")
+        return issue
+
+    def _report_material_error(self, name, requester, error):
+        if error.startswith("missing"):
+            message = f"missing material 'materials/{name}.vmt'{_asked(requester)}"
+        else:
+            message = f"bad material 'materials/{name}.vmt': {error}{_asked(requester)}"
+        return self._emit("material", name, requester, message)
 
     def _load_vmt(self, path, depth=0):
+        if depth > 4:
+            return None, None, "patch include chain is too deep"
         data = self.fs.read(path)
-        if data is None or depth > 4:
-            return None, None
-        kv = parse_keyvalues(data.decode("latin-1"))
-        if not kv:
-            return None, None
-        shader, params = next(iter(kv.items()))
-        if not isinstance(params, dict):
-            return shader, {}
+        if data is None:
+            return None, None, "missing"
+        try:
+            vmt = read_vmt(data, path)
+        except (SourceFormatError, UnicodeError, ValueError) as exc:
+            return None, None, str(exc)
+        shader, params = vmt.shader, vmt.params
         if shader == "patch":
-            inc = _vmt_path(params.get("include", "")) if isinstance(params.get("include"), str) else ""
-            base_shader, base = self._load_vmt(inc, depth + 1) if inc else (None, None)
+            inc = params.get("include")
+            if not isinstance(inc, str) or not inc.strip():
+                return None, None, f"{path}: patch has no include"
+            inc_path = _vmt_path(inc)
+            base_shader, base, err = self._load_vmt(inc_path, depth + 1)
             if base is None:
-                return None, None
+                if err == "missing":
+                    return None, None, f"{path}: patch include {inc_path} is missing"
+                return None, None, f"{path}: patch include failed: {err}"
             merged = dict(base)
-            extra = params.get("insert")
-            if isinstance(extra, dict):
-                for k, v in extra.items():
-                    merged.setdefault(k, v)
-            extra = params.get("replace")
-            if isinstance(extra, dict):
-                merged.update(extra)
-            return base_shader, merged
-        return shader, params
+            insert = params.get("insert")
+            if isinstance(insert, dict):
+                for key, value in insert.items():
+                    merged.setdefault(key, value)
+            replace = params.get("replace")
+            if isinstance(replace, dict):
+                merged.update(replace)
+            return base_shader, merged, None
+        return shader, params, None
 
-    def get(self, name):
+    @staticmethod
+    def _apply_params(mat, shader, params):
+        flat = dict(params)
+        for value in params.values():
+            if isinstance(value, dict):
+                for key, inner in value.items():
+                    flat.setdefault(key, inner)
+        mat.shader = (shader or "").lower()
+        mat.params = flat
+        bt = flat.get("$basetexture")
+        if isinstance(bt, str) and bt.strip():
+            mat.base_texture = _clean_texture(bt) or None
+        mat.alphatest = _truthy(flat.get("$alphatest"))
+        mat.translucent = _truthy(flat.get("$translucent"))
+        mat.nocull = _truthy(flat.get("$nocull"))
+        mat.water = mat.shader == "water"
+        mat.tint = _parse_color(flat.get("$color2", flat.get("$color")))
+        if "$alpha" in flat:
+            mat.alpha = _parse_alpha(flat.get("$alpha"))
+
+    def get(self, name, requester=""):
         key = name.lower().replace("\\", "/")
-        if key in self._cache:
-            return self._cache[key]
+        cached = self._cache.get(key)
+        if cached is not None:
+            if cached.error:
+                self._report_material_error(key, requester, cached.error)
+            return cached
         if key.startswith("hue") and ":" in key:
-            # Same material with its colours turned round the colour wheel (props.txt hue=N)
             deg, _, rest = key[3:].partition(":")
-            src = self.get(rest)
+            src = self.get(rest, requester)
             m = Material(key)
-            for k, v in vars(src).items():
-                setattr(m, k, v)
+            for attr, value in vars(src).items():
+                setattr(m, attr, value)
             m.name = key
-            m.hue = float(deg)
+            try:
+                m.hue = float(deg)
+            except ValueError:
+                m.hue = 0.0
             self._cache[key] = m
             return m
         if key.startswith("eye:"):
-            # An eyeball with projected UVs (models.py): white with the iris in the centre half
-            src = self.get(key[4:])
+            # An eyeball with projected UVs: white with the iris in the centre half.
+            src = self.get(key[4:], requester)
             m = Material(key)
             m.shader = src.shader
             m.params = src.params
             iris = src.params.get("$iris") if src.shader == "eyes" else None
-            m.base_texture = (iris or src.base_texture or "").lower().replace("\\", "/") or None
+            m.base_texture = _clean_texture(iris or src.base_texture or "") or None
             m.eye = True
-            m.tint, m.alpha = getattr(src, "tint", None), getattr(src, "alpha", 1.0)
+            m.tint, m.alpha = src.tint, src.alpha
+            m.error = src.error
             self._cache[key] = m
             return m
         m = Material(key)
-        shader, params = self._load_vmt(f"materials/{key}.vmt")
-        if params is not None:
-            # Some shaders keep their real params in a fallback block such as "lightmappedgeneric_dx9".
-            flat = dict(params)
-            for v in params.values():
-                if isinstance(v, dict):
-                    for k2, v2 in v.items():
-                        flat.setdefault(k2, v2)
-            m.shader = (shader or "").lower()
-            m.params = flat
-            bt = flat.get("$basetexture")
-            if isinstance(bt, str) and bt.strip():
-                m.base_texture = _clean_texture(bt) or None
-            m.alphatest = _truthy(flat.get("$alphatest"))
-            m.translucent = _truthy(flat.get("$translucent"))
-            m.nocull = _truthy(flat.get("$nocull"))
-            m.water = m.shader == "water"
-            m.tint = _parse_color(flat.get("$color2", flat.get("$color")))
-            if "$alpha" in flat:
-                m.alpha = _parse_alpha(flat.get("$alpha"))
+        shader, params, error = self._load_vmt(f"materials/{key}.vmt")
+        if params is None:
+            m.error = error or "missing"
+            self._report_material_error(key, requester, m.error)
+        else:
+            self._apply_params(m, shader, params)
         self._cache[key] = m
         return m
 
-    def load_texture(self, mat, max_dim):
-        """PIL RGBA image of the material's base texture at a mip no bigger than max_dim, or None."""
-        if not mat.base_texture:
+    def _eye_image(self, data, path, max_dim):
+        iris = self.texture_cache.decode(data, path, max(1, int(max_dim) // 2)).convert("RGBA")
+        size = max(iris.size) * 2
+        iris = iris.resize((size // 2, size // 2))
+        out = Image.new("RGBA", (size, size), (225, 220, 212, 255))
+        out.alpha_composite(iris, (size // 4, size // 4))
+        return out
+
+    def load_texture(self, mat, max_dim, requester=""):
+        """RGBA PIL image of the material's base texture at a mip no bigger than max_dim, or None."""
+        if mat.error:
+            self._report_material_error(mat.name, requester, mat.error)
             return None
-        data = self.fs.read(f"materials/{mat.base_texture}.vtf")
+        failure = getattr(mat, "_texture_failure", None)
+        if failure is not None:
+            kind, name, text = failure
+            self._emit(kind, name, requester, f"{text}{_asked(requester)}")
+            return None
+        if not mat.base_texture:
+            text = f"material '{mat.name}' has no base texture"
+            mat._texture_failure = ("texture", mat.name, text)
+            self._emit("texture", mat.name, requester, f"{text}{_asked(requester)}")
+            return None
+        name = mat.base_texture
+        path = f"materials/{name}.vtf"
+        data = self.fs.read(path)
         if data is None:
+            text = f"missing texture '{path}' for material '{mat.name}'"
+            mat._texture_failure = ("texture", name, text)
+            self._emit("texture", name, requester, f"{text}{_asked(requester)}")
             return None
         try:
-            vtf = Vtf(data)
             if getattr(mat, "eye", False):
-                return self._eye_image(vtf, max_dim)
-            img = vtf.decode(vtf.pick_level(max_dim))
+                return self._eye_image(data, path, max_dim)
+            img = self.texture_cache.decode(data, path, max_dim).convert("RGBA")
             if getattr(mat, "hue", 0.0):
                 img = self._turn_hue(img, mat.hue)
             if getattr(mat, "tint", None):
@@ -234,14 +245,24 @@ class MaterialLoader:
             if alpha < 0.999:
                 img = self._scale_alpha(img, alpha)
             return img
-        except (ValueError, OSError) as e:
-            print(f"  warning: {mat.base_texture}.vtf: {e}")
+        except (SourceFormatError, ValueError, OSError, MemoryError) as exc:
+            text = f"bad texture '{path}' for material '{mat.name}': {exc}"
+            mat._texture_failure = ("decode", name, text)
+            self._emit("decode", name, requester, f"{text}{_asked(requester)}")
             return None
+
+    def check_material(self, mat, requester=""):
+        """Records a cached material's known failure for another asset that asks for it."""
+        if mat.error:
+            self._report_material_error(mat.name, requester, mat.error)
+            return
+        failure = getattr(mat, "_texture_failure", None)
+        if failure is not None:
+            kind, name, text = failure
+            self._emit(kind, name, requester, f"{text}{_asked(requester)}")
 
     @staticmethod
     def _tint(img, tint):
-        from PIL import Image
-
         img = img.convert("RGBA")
         bands = img.split()
         rgb = [band.point(lambda x, m=m: min(255, int(x * m + 0.5))) for band, m in zip(bands[:3], tint)]
@@ -256,8 +277,6 @@ class MaterialLoader:
 
     @staticmethod
     def _turn_hue(img, degrees):
-        from PIL import Image
-
         img = img.convert("RGBA")
         alpha = img.getchannel("A")
         h, s, v = img.convert("RGB").convert("HSV").split()
@@ -265,15 +284,4 @@ class MaterialLoader:
         h = h.point(lambda x: (x + shift) % 256)
         out = Image.merge("HSV", (h, s, v)).convert("RGBA")
         out.putalpha(alpha)
-        return out
-
-    @staticmethod
-    def _eye_image(vtf, max_dim):
-        from PIL import Image
-
-        iris = vtf.decode(vtf.pick_level(max_dim // 2)).convert("RGBA")
-        size = max(iris.size) * 2
-        iris = iris.resize((size // 2, size // 2))
-        out = Image.new("RGBA", (size, size), (225, 220, 212, 255))
-        out.alpha_composite(iris, (size // 4, size // 4))
         return out

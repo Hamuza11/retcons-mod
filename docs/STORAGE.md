@@ -200,6 +200,40 @@ PSPs so low-only folders work there too. This fallback was checked in PPSSPP wit
 maps, prop packs, extra props and a fitted folder; the sound and viewmodel fallback uses the same
 fixed switch.
 
+## Converter rewrite outputs (2.0.0)
+
+The converter now writes outputs through one pipeline for maps, props, extras, NPCs, view models,
+sounds and UI packs. Existing PSP formats and public command names are unchanged.
+
+- **Presets:** `convert`, `props`, `npcs`, `sounds` and `vmodels` take
+  `--preset ultra-low|low|balanced|high`. `ultra-low` writes `.low` files, `low` keeps the old
+  low-detail values, `balanced` writes full-detail files, and `high` keeps the old full-detail
+  values. Legacy `--tier high|low|both` still works.
+- **Manifests:** each build writes `<output>.manifest.json` (schema version 1) atomically beside its
+  output. It lists source path, converter version, preset, hash, original and converted bytes, LOD,
+  triangles, warnings and skipped assets. The printed summary reports total original size, converted
+  size, savings and skipped count; skipped source bytes are listed separately and are not counted in
+  the converted totals.
+- **Cache:** `convert`, `props`, `npcs`, `sounds` and `vmodels` keep `.bspconv-cache.json` in the
+  output folder. A build is skipped only when the input fingerprint matches and every recorded
+  output, including the manifest, still has the same size and hash. A failed build never records an
+  entry. `extras`, `ui` and `workshop` rebuild every time.
+- **Map checks:** `map/validate.py` checks lump bounds and alignment, face/edge/texinfo/dispinfo and
+  lightmap ranges, leaf clusters, topology, entity model indices and visibility rows. `map/pvs.py`
+  verifies every coded PVS row against the source cluster visibility before the PMAP is written.
+- **Atomic writes:** PMAP, pack, manifest, cache and preview writes go through a temporary file in
+  the destination folder, then replace the target. `PmapWriter` validates sections before
+  compression.
+- **Source readers:** strict MDL, VVD, VTX, VTF, VMT, VPK, BSP-header and WAV readers reject truncated
+  or out-of-range data. `source.audio.read_wav` is strict; `sounds.decode_wav` keeps the old
+  `None`-on-unsupported wrapper.
+- **Preview:** `tools/bspconv.sh preview <model.mdl> --arms <arms.mdl> -o sheet.png` draws idle, draw,
+  fire and reload frames into one PNG with a software rasterizer (no GPU or PSP runtime needed).
+
+These results are checked with synthetic fixtures only in this repository. Real Source/GMod assets,
+real map sizes/PVS behavior, preview quality on real hands and PSP/PPSSPP memory/render checks are
+unverified here.
+
 ## Checking a build
 
 `python3 tools/tests/test_storage.py` (from the `retcons-mod` folder) tests the `RPKX` and `RPKZ`
@@ -213,6 +247,13 @@ and `RPKZ` data, handle short reads and reject wrong buffer sizes, cut streams a
 collision code for the PC with small stand-in PSP headers. It checks the sound cache clear (keeping
 sounds that active voices use), thumbnail unload and reload, HUD canvas growth, VRAM texture packing
 and the 16-bit brush stamp wrap. It needs a C compiler and no game data.
+
+`python3 tools/tests/run_all.py` runs every converter test file in its own process; pass a name
+fragment such as `preview` or `map` to run a subset. The new rewrite tests are `test_source_formats.py`
+(strict VPK, BSP-header and WAV readers), `test_preview.py` (contact-sheet rendering and CLI),
+`test_map_pipeline.py` (map split, BSP validation, PVS coding/verification and a synthetic end-to-end
+map) and `test_build_report.py` (presets, manifest schema and summaries, atomic writes, cache and CLI
+parsing).
 
 `tools/tests/make_smoke_data.py OUT_DIR --font REGULAR.ttf --font-bold BOLD.ttf` writes a small
 synthetic data folder with no Valve game data: one map, a core prop, two extra props, icons,

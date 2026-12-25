@@ -20,6 +20,9 @@ import tempfile
 import numpy as np
 
 from .pakpack import pack_bytes, size_change
+from .report import BuildReport, atomic_write, manifest_path, sha256_bytes
+from .source.audio import (AudioFormatError, MSADPCM_ADAPT, MSADPCM_COEF, decode_msadpcm as _decode_msadpcm,
+                           read_wav)
 from .vpk import GameFS
 
 PSN2_MAGIC = b"PSN2"
@@ -27,10 +30,6 @@ PSN2_VERSION = 1
 PSN2_HEADER = 32
 VOICE_MAX_SECONDS = 1.0
 ALERT_MAX_SECONDS = 1.8  # battle cries are longer (TF2's "Incoming!")
-
-MSADPCM_ADAPT = [230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230]
-MSADPCM_COEF = [(256, 0), (512, -256), (0, 0), (192, 64), (240, 0), (460, -208), (392, -232)]
-
 
 def read_sound_list(path):
     """Lines: name  loop(0/1)  sound/path1.wav [sound/path2.wav ...]. Several paths make random variants."""
@@ -43,99 +42,15 @@ def read_sound_list(path):
     return out
 
 
-def _decode_msadpcm(data, channels, block_align, coefs):
-    out = []
-    pos = 0
-    while pos + 7 * channels <= len(data):
-        block = data[pos : pos + block_align]
-        pos += block_align
-        if len(block) < 7 * channels:
-            break
-        pred = list(block[0:channels])
-        o = channels
-        delta = [struct.unpack_from("<h", block, o + 2 * c)[0] for c in range(channels)]
-        o += 2 * channels
-        s1 = [struct.unpack_from("<h", block, o + 2 * c)[0] for c in range(channels)]
-        o += 2 * channels
-        s2 = [struct.unpack_from("<h", block, o + 2 * c)[0] for c in range(channels)]
-        o += 2 * channels
-        frames = [list(s2), list(s1)]
-        c1 = [coefs[min(p, len(coefs) - 1)][0] for p in pred]
-        c2 = [coefs[min(p, len(coefs) - 1)][1] for p in pred]
-        nibbles = []
-        for byte in block[o:]:
-            nibbles.append(byte >> 4)
-            nibbles.append(byte & 15)
-        for i in range(0, len(nibbles) - channels + 1, channels):
-            frame = []
-            for c in range(channels):
-                n = nibbles[i + c]
-                sn = n - 16 if n & 8 else n
-                p = (s1[c] * c1[c] + s2[c] * c2[c]) // 256 + sn * delta[c]
-                p = max(-32768, min(32767, p))
-                s2[c] = s1[c]
-                s1[c] = p
-                delta[c] = max(16, (MSADPCM_ADAPT[n] * delta[c]) // 256)
-                frame.append(p)
-            frames.append(frame)
-        out.extend(frames)
-    return np.array(out, dtype=np.float32).reshape(-1, channels) if out else np.zeros((0, channels), np.float32)
-
-
 def decode_wav(data):
-    """Returns (mono float32 samples in -1..1, sample rate), or None if the format is unsupported."""
-    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+    """Returns (mono float32 samples in -1..1, sample rate), or None if the file is unsupported/bad.
+
+    `source.audio.read_wav` is the strict reader; this compatibility wrapper keeps the old
+    None-on-failure contract used by callers and older tests."""
+    try:
+        return read_wav(data)
+    except AudioFormatError:
         return None
-    pos = 12
-    fmt = None
-    pcm = None
-    while pos + 8 <= len(data):
-        cid, size = struct.unpack_from("<4sI", data, pos)
-        body = data[pos + 8 : pos + 8 + size]
-        if cid == b"fmt ":
-            fmt = body
-        elif cid == b"data":
-            pcm = body
-        pos += 8 + size + (size & 1)
-    if fmt is None or pcm is None:
-        return None
-    tag, channels, rate, _bps, block_align, bits = struct.unpack_from("<HHIIHH", fmt, 0)
-    if channels == 0:
-        return None
-    if tag == 0xFFFE and len(fmt) >= 26:  # WAVE_FORMAT_EXTENSIBLE: the real format is in the subformat GUID
-        tag = struct.unpack_from("<H", fmt, 24)[0]
-    if tag == 1:
-        if bits == 16:
-            s = np.frombuffer(pcm[: len(pcm) // (2 * channels) * 2 * channels], dtype="<i2").astype(np.float32) / 32768.0
-        elif bits == 8:
-            s = (np.frombuffer(pcm, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
-        elif bits == 24:
-            n = len(pcm) // (3 * channels)
-            raw = np.frombuffer(pcm, dtype=np.uint8, count=n * 3 * channels).reshape(-1, 3)
-            v = raw[:, 0].astype(np.int32) | (raw[:, 1].astype(np.int32) << 8) | (raw[:, 2].astype(np.int32) << 16)
-            v = np.where(v >= 0x800000, v - 0x1000000, v)
-            s = v.astype(np.float32) / 8388608.0
-        elif bits == 32:
-            n = len(pcm) // (4 * channels)
-            s = np.frombuffer(pcm, dtype="<i4", count=n * channels).astype(np.float64) / 2147483648.0
-            s = s.astype(np.float32)
-        else:
-            return None
-        s = s[: len(s) // channels * channels].reshape(-1, channels)
-    elif tag == 2:
-        coefs = MSADPCM_COEF
-        if len(fmt) >= 22:
-            ncoef = struct.unpack_from("<H", fmt, 20)[0]
-            coefs = [struct.unpack_from("<hh", fmt, 22 + 4 * i) for i in range(ncoef)]
-        s = _decode_msadpcm(pcm, channels, block_align, coefs) / 32768.0
-    elif tag == 3 and bits in (32, 64):  # IEEE float WAV
-        width = bits // 8
-        n = len(pcm) // (width * channels)
-        s = np.frombuffer(pcm, dtype="<f4" if bits == 32 else "<f8", count=n * channels).astype(np.float32)
-        s = np.nan_to_num(s, nan=0.0, posinf=1.0, neginf=-1.0).reshape(-1, channels)
-    else:
-        return None
-    return s.mean(axis=1), rate
 
 
 def _cubic_interp(samples, x):
@@ -193,11 +108,31 @@ def decode_mp3(data):
             return decode_wav(f.read())
 
 
-def build_pack(sound_list, gmod_root, out_path, rate, log=print):
+def build_pack(sound_list, gmod_root, out_path, rate, log=print, report=None, cache=None):
     from .npcbuild import GAME_DIRS
     from .steam import game_dir
 
     fss = {"": GameFS(gmod_root)}
+    cache_key = fingerprint = None
+    if cache is not None:
+        cache_key = f"sounds:{os.path.abspath(out_path)}:{rate}"
+        parts = []
+        for name, loop, paths in sound_list:
+            for path in paths:
+                game, _, rel = path.rpartition(":")
+                if game not in fss:
+                    fss[game] = GameFS(gmod_root, [game_dir(d) for d in GAME_DIRS.get(game, [])])
+                data = fss[game].read(rel)
+                parts.append((name, loop, path, sha256_bytes(data) if data is not None else None,
+                              len(data) if data is not None else 0))
+        fingerprint = cache.fingerprint([repr(parts), rate])
+        hit = cache.should_skip(cache_key, fingerprint)
+        if hit is not None:
+            log(f"  cached {out_path}")
+            return
+    own_report = report is None
+    if own_report:
+        report = BuildReport("sounds", preset=f"{rate}Hz", output=out_path, command="sounds")
     sounds = []
     total = 0
     no_mp3 = 0
@@ -209,16 +144,20 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print):
             data = fss[game].read(rel)
             if data is None:
                 log(f"  missing {path}")
+                report.skip(path, "sound file not found")
                 continue
+            source_hash = sha256_bytes(data)
             if rel.lower().endswith(".mp3"):
                 dec = decode_mp3(data)
                 if dec is None:
                     no_mp3 += 1
+                    report.skip(path, "MP3 decoding needs mpg123", original_bytes=len(data), hash=source_hash)
                     continue
             else:
                 dec = decode_wav(data)
             if dec is None:
                 log(f"  unsupported format {path}")
+                report.skip(path, "unsupported audio format", original_bytes=len(data), hash=source_hash)
                 continue
             s, src_rate = dec
             # NPC voices (vo_*) are kept at a quarter of a full-rate pack's rate (half of a reduced one's)
@@ -233,7 +172,8 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print):
                 s = s / peak
             i16 = np.clip(s * 32767.0, -32768, 32767).astype("<i2")
             # Variants share a name and are told apart by index at runtime ("impact_wood" #0..n).
-            sounds.append((name.encode()[:23], loop | (shift << 8), i16.tobytes()))
+            sounds.append((name.encode()[:23], loop | (shift << 8), i16.tobytes(), path, len(data), source_hash,
+                           name))
             total += len(i16)
     if no_mp3:
         log(f"  skipped {no_mp3} MP3 sounds: install mpg123 to include them (sudo apt install mpg123)")
@@ -242,8 +182,10 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print):
     entries = bytearray()
     blobs = bytearray()
     ofs = data_ofs
-    for name, flags, pcm_bytes in sounds:
+    converted_sizes = []
+    for name, flags, pcm_bytes, path, original_bytes, source_hash, sound_name in sounds:
         blob = pack_bytes(pcm_bytes)
+        converted_sizes.append(len(blob))
         entries += struct.pack("<24s4I", name, ofs, len(blob), len(pcm_bytes) // 2, flags)
         blobs += blob
         pad = (-(ofs + len(blob))) & 15
@@ -254,10 +196,16 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print):
     out[PSN2_HEADER : PSN2_HEADER + len(entries)] = entries
     out += blobs
     stored = len(out)
-    tmp = out_path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(out)
-    os.replace(tmp, out_path)
+    atomic_write(out_path, bytes(out))
     raw_size = PSN2_HEADER + count * 40 + total * 2
     log(f"  wrote {out_path}: {count} sounds, {total} samples at {rate} Hz (voices lower), "
         f"{size_change(raw_size, stored)}")
+    for item, converted in zip(sounds, converted_sizes):
+        name, _flags, pcm_bytes, path, original_bytes, source_hash, sound_name = item
+        report.add(path, original_bytes=original_bytes, converted_bytes=converted, hash=source_hash,
+                   warnings=[], output=out_path, name=sound_name, samples=len(pcm_bytes) // 2)
+    if own_report:
+        report.write()
+        report.log_summary(log)
+    if cache is not None:
+        cache.record(cache_key, fingerprint, [out_path, manifest_path(out_path)])

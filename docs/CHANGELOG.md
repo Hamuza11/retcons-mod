@@ -45,6 +45,28 @@ another protocol don't show up in Join Game or Online Servers.
 | [1.0.1](#101) | before 2026-10-11 | not recorded | Ragdoll crash fixes |
 | [1.0.0](#100) | before 2026-10-11 | not recorded | Version label, new options, more ragdolls |
 
+## Unreleased
+
+- **Converter rewrite (2.0.0):** strict readers for MDL, VVD, VTX, VTF, VMT, VPK, BSP headers and WAV;
+one canonical mesh pipeline with a topology-safe simplifier and per-role budgets; linear-light texture
+resizing, mipmaps and palette work with material/error reporting; a split map builder with BSP validation
+and a PVS equality check before writing; and a separate first-person hand path. All PSP pack formats and
+PMAP v7 stay the same, and old public command names and `--tier` behavior still work.
+- **Presets:** `convert`, `props`, `npcs`, `sounds` and `vmodels` accept
+`--preset ultra-low|low|balanced|high`. `ultra-low` writes `.low` files, `balanced` writes full-detail
+files, and old `high`/`low` values are unchanged.
+- **Reports and cache:** each build prints original size, converted size, savings and skipped assets, and
+writes an atomic `<output>.manifest.json`. Map, prop, NPC, view-model and sound builds keep
+`.bspconv-cache.json` to skip builds whose inputs and outputs (including the manifest) are unchanged;
+extra-prop, UI and Workshop builds always run. Outputs are replaced atomically, and PMAP sections are
+validated before compression.
+- **Preview:** `tools/bspconv.sh preview <model.mdl> --arms <arms.mdl> -o sheet.png` renders idle, draw,
+fire and reload poses into a contact sheet with placeholder tiles for missing actions.
+- **Tests:** `tools/tests/run_all.py` runs every converter test file. New tests cover strict source
+formats, the preview, the map split/validation/PVS checks, presets, manifests, cache and atomic writes.
+- **Not verified in this repository:** real Source/GMod assets and PSP/PPSSPP runtime checks. Test
+results use synthetic fixtures only.
+
 ## 1.19.0
 
 - **New logo and author credit:** the menu logo is now a green rounded square with a white lowercase h,

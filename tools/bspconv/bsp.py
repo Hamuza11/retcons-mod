@@ -8,6 +8,8 @@ import lzma
 import struct
 import zipfile
 
+from .source.bsp import BspHeader
+
 LUMP_ENTITIES = 0
 LUMP_PLANES = 1
 LUMP_TEXDATA = 2
@@ -113,25 +115,18 @@ class Bsp:
     def __init__(self, path):
         with open(path, "rb") as f:
             self.raw = f.read()
-        ident, self.version = struct.unpack_from("<4si", self.raw, 0)
-        if ident != b"VBSP":
-            raise ValueError(f"{path}: not a Source BSP (ident {ident!r})")
-        if not 19 <= self.version <= 21:
-            raise ValueError(f"{path}: unsupported BSP version {self.version}")
-        self.lumps = [struct.unpack_from("<iii4s", self.raw, 8 + i * 16) for i in range(64)]
-        self.revision = struct.unpack_from("<i", self.raw, 8 + 64 * 16)[0]
+        self.path = path
+        self._header = BspHeader(self.raw, path)
+        self.version = self._header.version
+        self.lumps = self._header.lumps
+        self.revision = self._header.revision
         self._parse()
 
     def lump(self, idx):
-        ofs, length, _version, fourcc = self.lumps[idx]
-        data = self.raw[ofs : ofs + length]
-        uncompressed = struct.unpack("<i", fourcc)[0]
-        if uncompressed and data[:4] == b"LZMA":
-            data = _lzma_decompress(data, uncompressed)
-        return data
+        return self._header.lump(idx)
 
     def lump_version(self, idx):
-        return self.lumps[idx][2]
+        return self._header.lump_version(idx)
 
     def _parse(self):
         self.entities_text = self.lump(LUMP_ENTITIES).rstrip(b"\0").decode("latin-1")

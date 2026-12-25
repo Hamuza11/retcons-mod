@@ -19,6 +19,7 @@ layout still loads.
 import math
 import os
 import re
+import shutil
 import struct
 import tempfile
 from multiprocessing import Pool
@@ -27,8 +28,10 @@ import numpy as np
 from PIL import Image
 
 from . import pspimage
+from .cache import model_source_info
 from .pakpack import fmt_bytes, pack_bytes
 from .props import build_pack, read_prop_list
+from .report import BuildReport, atomic_write
 
 from .steam import game_dir
 
@@ -204,8 +207,8 @@ def render_icon(fs, mats, mdl, size=64, skin=0, decimate=True):
     color = np.ones((ss, ss, 3), float)
     depth = np.full((ss, ss), np.inf)
     for mesh in m.meshes:
-        mat = mats.get(mesh.material)
-        img = mats.load_texture(mat, 128)
+        mat = mats.get(mesh.material, requester=mdl)
+        img = mats.load_texture(mat, 128, requester=mdl)
         tex = np.asarray(img.convert("RGBA"), float) / 255.0 if img is not None else np.full((1, 1, 4), 0.7)
         th, tw = tex.shape[:2]
         V = np.array(mesh.verts, float)
@@ -269,13 +272,18 @@ def _build_one(task):
     gi, mdl, gmod_root, tmpdir = task
     from .materials import MaterialLoader
 
+    source_hash = None
+    original_bytes = 0
     try:
         fs = _fs_for(gi, gmod_root)
+        source_hash, original_bytes = model_source_info(fs, mdl)
         tmp = os.path.join(tmpdir, f"{os.getpid()}.ppak")
         blobs = []
         for tier in ("low", "high"):
+            # A throwaway report keeps temporary builds from writing manifests into tmpdir.
+            temp_report = BuildReport("prop-temp", preset=tier, output=tmp)
             if not build_pack([(mdl, os.path.splitext(os.path.basename(mdl))[0][:23], -1, 0)], gmod_root, tmp, tier,
-                              log=lambda *_: None, fs=fs):
+                              log=lambda *_: None, fs=fs, report=temp_report):
                 return None
             with open(tmp, "rb") as f:
                 blobs.append(f.read())
@@ -295,22 +303,28 @@ def _build_one(task):
         if icon is not None:
             pt = pspimage.convert(icon.convert("RGBA"), 64, False, max_levels=1)
             icon_bytes = pt.clut + pt.levels[0]
-        return name, mins, maxs, mass, flags & 0xFF, surface, blobs, icon_bytes
+        return name, mins, maxs, mass, flags & 0xFF, surface, blobs, icon_bytes, source_hash, original_bytes
     except Exception as e:  # one bad model shouldn't stop thousands
-        return ("error", f"{mdl}: {type(e).__name__}: {e}")
+        return ("error", f"{mdl}: {type(e).__name__}: {e}", original_bytes, source_hash)
 
 
-def build_extras(gmod_root, core_list, out_dir, log=print, workers=None):
+def build_extras(gmod_root, core_list, out_dir, log=print, workers=None, report=None, cache=None):
     core = {m for m, _l, _s, _f in read_prop_list(core_list)}
     log("extra props: finding models")
     cands = discover(core, log)
     log(f"  {len(cands)} candidates; building")
+    own_report = report is None
+    if own_report:
+        report = BuildReport("extras", preset="low+high", output=os.path.join(out_dir, "props_x.idx"),
+                             command="extras")
     tmpdir = tempfile.mkdtemp(prefix="propx_")
     results = []
+    skipped = []
     with Pool(workers or os.cpu_count()) as pool:
         for k, res in enumerate(pool.imap(_build_one, [(gi, mdl, gmod_root, tmpdir) for gi, mdl, _c in cands], chunksize=4)):
             if res and res[0] == "error":
                 log("  skip " + res[1])
+                skipped.append((cands[k][1], res[1], res[2], res[3]))
                 res = None
             results.append(res)
             if (k + 1) % 200 == 0:
@@ -318,55 +332,87 @@ def build_extras(gmod_root, core_list, out_dir, log=print, workers=None):
 
     # Categories: "<game> <folder>", with small folders merged into the game's Misc
     kept = [(c, r) for c, r in zip(cands, results) if r is not None]
+    for (gi, mdl, _cat), _r in zip(cands, results):
+        if _r is None and not any(s[0] == mdl for s in skipped):
+            skipped.append((mdl, "filtered out: scenery or no valid LOD", 0, None))
     counts = {}
     for (gi, _m, cat), _r in kept:
         counts[(gi, cat)] = counts.get((gi, cat), 0) + 1
     cat_names = []
     entries = []
     paths = {"low": os.path.join(out_dir, "props_x.low.ppak"), "high": os.path.join(out_dir, "props_x.ppak")}
-    files = {t: open(p, "wb") for t, p in paths.items()}
+    tmp_paths = {t: p + ".tmp" for t, p in paths.items()}
+    files = {}
     icon_blobs = []
     raw_bytes = {"low": 0, "high": 0}
     stored_bytes = {"low": 0, "high": 0}
+    icon_raw = icon_stored = 0
     blank = pspimage.convert(Image.new("RGBA", (64, 64), (255, 255, 255, 255)), 64, False, max_levels=1)
-    for (gi, mdl, cat), (name, mins, maxs, mass, shape, surface, blobs, icon) in kept:
-        label = f"{GAMES[gi][0]} {cat if counts[(gi, cat)] >= MIN_CATEGORY else 'Misc'}"[:23]
-        if label not in cat_names:
-            cat_names.append(label)
-        ofs = []
-        for t, blob in zip(("low", "high"), blobs):
-            raw_bytes[t] += len(blob)
-            blob = pack_bytes(blob)
-            stored_bytes[t] += len(blob)
-            f = files[t]
-            f.write(b"\0" * ((-f.tell()) % 64))
-            ofs.append((f.tell(), len(blob)))
-            f.write(blob)
-        entries.append(struct.pack("<24s3h3hfHBB2I2I", name[:23], *[int(math.floor(v)) for v in mins],
-                                   *[int(math.ceil(v)) for v in maxs], mass, cat_names.index(label), shape, surface,
-                                   ofs[0][0], ofs[1][0], ofs[0][1], ofs[1][1]))
-        icon_blobs.append(icon or (blank.clut + blank.levels[0]))
-    for f in files.values():
-        f.close()
-    with open(os.path.join(out_dir, "props_x.idx"), "wb") as f:
-        f.write(struct.pack("<4sIII", b"PXIX", 1, len(entries), len(cat_names)))
+    try:
+        files = {t: open(p, "wb") for t, p in tmp_paths.items()}
+        for (gi, mdl, cat), (name, mins, maxs, mass, shape, surface, blobs, icon, source_hash, original_bytes) in kept:
+            label = f"{GAMES[gi][0]} {cat if counts[(gi, cat)] >= MIN_CATEGORY else 'Misc'}"[:23]
+            if label not in cat_names:
+                cat_names.append(label)
+            ofs = []
+            item_stored = 0
+            for t, blob in zip(("low", "high"), blobs):
+                raw_bytes[t] += len(blob)
+                blob = pack_bytes(blob)
+                stored_bytes[t] += len(blob)
+                item_stored += len(blob)
+                f = files[t]
+                f.write(b"\0" * ((-f.tell()) % 64))
+                ofs.append((f.tell(), len(blob)))
+                f.write(blob)
+            entries.append(struct.pack("<24s3h3hfHBB2I2I", name[:23], *[int(math.floor(v)) for v in mins],
+                                       *[int(math.ceil(v)) for v in maxs], mass, cat_names.index(label), shape,
+                                       surface, ofs[0][0], ofs[1][0], ofs[0][1], ofs[1][1]))
+            icon_blobs.append(icon or (blank.clut + blank.levels[0]))
+            report.add(mdl, original_bytes=original_bytes, converted_bytes=item_stored, hash=source_hash,
+                       output=paths["high"], label=name, conversion="extras low+high")
+        for f in files.values():
+            f.close()
+        files.clear()
+        idx_bytes = bytearray(struct.pack("<4sIII", b"PXIX", 1, len(entries), len(cat_names)))
         for c in cat_names:
-            f.write(struct.pack("<24s", c.encode("latin-1")[:23]))
-        f.write(b"".join(entries))
-    # PXI2: a table of {offset, stored size}, then one packed blob per icon (psp/src/propx.c)
-    icon_raw = sum(len(b) for b in icon_blobs)
-    packed_icons = [pack_bytes(b) for b in icon_blobs]
-    icon_stored = sum(len(b) for b in packed_icons)
-    with open(os.path.join(out_dir, "props_x.icons"), "wb") as f:
-        f.write(struct.pack("<4sIII", b"PXI2", len(packed_icons), 0, 0))
+            idx_bytes += struct.pack("<24s", c.encode("latin-1")[:23])
+        idx_bytes += b"".join(entries)
+        # PXI2: a table of {offset, stored size}, then one packed blob per icon (psp/src/propx.c)
+        icon_raw = sum(len(b) for b in icon_blobs)
+        packed_icons = [pack_bytes(b) for b in icon_blobs]
+        icon_stored = sum(len(b) for b in packed_icons)
+        icons_bytes = bytearray(struct.pack("<4sIII", b"PXI2", len(packed_icons), 0, 0))
         ofs = 16 + 8 * len(packed_icons)
         table = bytearray()
         for blob in packed_icons:
             table += struct.pack("<II", ofs, len(blob))
             ofs += len(blob)
-        f.write(table)
-        f.write(b"".join(packed_icons))
+        icons_bytes += table
+        icons_bytes += b"".join(packed_icons)
+        for t, p in paths.items():
+            with open(tmp_paths[t], "rb") as f:
+                atomic_write(p, f.read())
+        atomic_write(os.path.join(out_dir, "props_x.idx"), bytes(idx_bytes))
+        atomic_write(os.path.join(out_dir, "props_x.icons"), bytes(icons_bytes))
+    finally:
+        for f in files.values():
+            try:
+                f.close()
+            except OSError:
+                pass
+        for p in tmp_paths.values():
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    for src, reason, orig, digest in skipped:
+        report.skip(src, reason, original_bytes=orig, hash=digest)
     log(f"  wrote {len(entries)} extra props in {len(cat_names)} categories: "
         f"{fmt_bytes(stored_bytes['high'])} full (from {fmt_bytes(raw_bytes['high'])}), "
         f"{fmt_bytes(stored_bytes['low'])} low (from {fmt_bytes(raw_bytes['low'])}), "
         f"icons {fmt_bytes(icon_stored)} (from {fmt_bytes(icon_raw)})")
+    if own_report:
+        report.write()
+        report.log_summary(log)

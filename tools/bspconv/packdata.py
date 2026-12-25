@@ -13,6 +13,7 @@ import os
 import struct
 
 from .pakpack import XHEADER, fmt_bytes, is_packed, pack_bytes, raw_size_of, shrink_bytes
+from .report import atomic_write
 
 WHOLE_SUFFIXES = (".pmap", ".ppak", ".pnpc", ".psnd", ".pvmd", ".pnav")
 EXTRAS_PACKS = ("props_x.low.ppak", "props_x.ppak")
@@ -24,10 +25,7 @@ PROPX_ENTRY_SIZE = (13, 14)  # size[0] = low pack, size[1] = full pack
 
 
 def _write_replace(path, data):
-    tmp = path + ".packtmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    atomic_write(path, data)
 
 
 def _psnd2_sizes(data):

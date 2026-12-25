@@ -32,10 +32,14 @@ import struct
 
 from . import faces, gestures, pspimage
 from .animation import Skeleton
+from .cache import model_source_info
+from .config import npc_tiers
 from .materials import MaterialLoader
+from .texture.importance import choose_texture_size, role_for_material
 from .models import load_model
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
+from .report import BuildReport, manifest_path
 from .vpk import GameFS
 
 PNPC_MAGIC = b"PNPC"
@@ -160,7 +164,9 @@ def weapon_grip(fs, sk, palette, weapon, skin=None):
 KINDS = ["idle", "walk", "run", "attack", "death"]
 BAKE_FPS = 15.0
 MAX_FRAMES = 48  # longer animations are baked at a lower rate to fit
-GESTURE_FPS = {"high": 15.0, "low": 12.0, "ps2": 12.0}  # quick chat's gestures, shared by every character
+# Presets come from config.py; each row has tex/max_tris/root_lod/fps/max_frames and role flags.
+TIERS = npc_tiers()
+GESTURE_FPS = {name: row["gesture_fps"] for name, row in TIERS.items()}  # quick chat's gestures, shared by every character
 MAX_PALETTE = 64  # skinned bones the game keeps per character (npc.c)
 # npcs.txt voice=NAME: the sounds it makes (vo_NAME_pain/_die/_alert in sounds.txt), in the order npc.c knows them
 VOICES = ["", "male", "female", "combine", "metro", "zombie", "fastzombie", "poison", "antlion", "headcrab", "guard",
@@ -168,13 +174,6 @@ VOICES = ["", "male", "female", "combine", "metro", "zombie", "fastzombie", "poi
           "sniper", "spy"]
 
 
-TIERS = {
-    "high": {"tex": 128, "max_tris": 1000, "root_lod": 0, "fps": 15.0, "max_frames": 48},
-    # PSP-1000: coarser LODs like GMod's Model Detail: Low, fewer triangles and slower, shorter animations
-    "low": {"tex": 64, "max_tris": 450, "root_lod": 2, "fps": 12.0, "max_frames": 32},
-    # The PS2's: low detail, but with the ragdoll-only characters (they have no animations, so they're small)
-    "ps2": {"tex": 64, "max_tris": 450, "root_lod": 2, "fps": 12.0, "max_frames": 32, "ragdolls": True},
-}
 # npcs.txt game=NAME: the game folder searched first for its model, materials and physics (mounted games'
 # models can share a name with HL2's, e.g. Half-Life: Source's models/barney.mdl)
 from .steam import game_dir
@@ -222,14 +221,31 @@ def read_npc_list(path):
     return out
 
 
-def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
+def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print, report=None, cache=None):
     tier = TIERS[tier_name]
     fss = {"": GameFS(gmod_root)}
     for game in list(GAME_DIRS) + ["workshop"]:
         if any(game == o.get("game") for _m, _l, o in npc_list):
             fss[game] = GameFS(gmod_root, game_dirs(game))
     fs = fss[""]
-    mats = MaterialLoader(fs)
+    cache_key = fingerprint = None
+    if cache is not None:
+        cache_key = f"npcs:{os.path.abspath(out_path)}:{tier_name}"
+        parts = []
+        for mdl, _label, opts in npc_list:
+            game = opts.get("game", "")
+            gfs = fss.get(game)
+            parts.append((mdl.lower(), game, model_source_info(gfs, mdl) if gfs is not None else (None, 0)))
+        options = [(mdl, label, sorted(opts.items())) for mdl, label, opts in npc_list]
+        fingerprint = cache.fingerprint([repr(parts), tier_name, repr(tier), repr(options)])
+        hit = cache.should_skip(cache_key, fingerprint)
+        if hit is not None:
+            log(f"  cached {out_path}")
+            return
+    own_report = report is None
+    if own_report:
+        report = BuildReport("npcs", preset=tier_name, output=out_path, command="npcs")
+    mats = MaterialLoader(fs, log=log)
     mats_for = {"": mats}
     tex_index, tex_records = {}, []
     txdt = bytearray()
@@ -240,17 +256,23 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
     counts = {"npc": 0, "mesh": 0, "vert": 0, "idx": 0, "seq": 0, "mat": 0, "rag": 0, "fxdl": 0, "sklb": 0}
     reuse = {}  # (model, weapon, ...) -> what its first entry made, for the same character in another skin
 
+    def buffered_bytes():
+        return sum(len(x) for x in (txdt, npc_data, mesh_data, vert_data, idx_data, seq_data, mat_data,
+                                    rag_data, wpn_data, flag_data, crab_data, leg_data, fxex_data,
+                                    fxdl_data, hand_data, skli_data, sklb_data))
 
-    def texture_for(path, game=""):
+    def texture_for(path, game="", requester=""):
         nonlocal txdt
         key = (game, path)
+        ml = mats_for.setdefault(game, MaterialLoader(fss[game], log=log))
         if key in tex_index:
+            ml.check_material(ml.get(path, requester=requester), requester)
             return tex_index[key]
-        ml = mats_for.setdefault(game, MaterialLoader(fss[game]))
-        mat = ml.get(path)
-        img = ml.load_texture(mat, tier["tex"])
+        mat = ml.get(path, requester=requester)
+        limit = choose_texture_size(role_for_material(path, default="prop"), tier["tex"])
+        img = ml.load_texture(mat, limit, requester=requester)
         keep_alpha = mat.alphatest or mat.translucent
-        pt = pspimage.convert(img, tier["tex"], keep_alpha) if img else pspimage.solid((150, 150, 150))
+        pt = pspimage.convert(img, limit, keep_alpha) if img else pspimage.solid((150, 150, 150))
         flags = (BATCH_ALPHATEST if mat.alphatest else 0) | (BATCH_TRANSLUCENT if mat.translucent else 0)
         clut = len(txdt)
         txdt += pt.clut
@@ -268,9 +290,12 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
         game = opts.get("game", "")
         if game not in fss:
             log(f"  skip {mdl}: unknown game={game}")
+            report.skip(mdl, f"unknown game={game}", label=label)
             continue
         fs = fss[game]
         skin = int(opts.get("skin", "0") or 0)
+        source_hash, original_bytes = model_source_info(fs, mdl)
+        before_bytes = buffered_bytes()
         try:
             sk = Skeleton(fs, mdl)
             # npcs.txt decimate: a model with no low LODs of its own gets simplified to the budget (edge collapse);
@@ -281,12 +306,14 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
                            root_lod=tier["root_lod"])
         except (ValueError, struct.error, IndexError, KeyError) as e:
             log(f"  skip {mdl}: {e}")
+            report.skip(mdl, f"{type(e).__name__}: {e}", original_bytes=original_bytes, hash=source_hash, label=label)
             continue
         if m is None:
             log(f"  skip {mdl}: not found")
+            report.skip(mdl, "model not found or no valid LOD", original_bytes=original_bytes, hash=source_hash, label=label)
             continue
-        # Finger Poser: hands with fingers (the full-detail pack's characters)
-        rig = faces.finger_rig(sk) if tier_name == "high" else None
+        # Finger Poser: hands with fingers (the full-detail tier's characters)
+        rig = faces.finger_rig(sk) if tier.get("fingers", tier_name == "high") else None
         if rig and not faces.graft_hands(fs, mdl, m, sk, rig, skin, {"headcrab": 1} if "headcrabs" in opts else None,
                                          log, label):
             rig = None
@@ -299,7 +326,7 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
         if prev and [len(mesh.verts) for mesh in m.meshes] == prev["mesh_sizes"]:
             first_mesh = counts["mesh"]
             for mesh, rng in zip(m.meshes, prev["ranges"]):
-                tex = texture_for(mesh.material, game)
+                tex = texture_for(mesh.material, game, mdl)
                 mesh_data += struct.pack("<4I2H", *rng, tex, tex_records[tex][3])
                 counts["mesh"] += 1
             npc_data += struct.pack("<32s16sf6f2II5II", label.encode()[:31], opts.get("ai", "citizen").encode()[:15],
@@ -315,6 +342,11 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
             flag_data += struct.pack("<I", (2 if "player" in opts else 0) | (4 if "releasecrab" in opts else 0)
                                      | (8 if game == "workshop" else 0) | (16 if "halves" in opts else 0) | (voice << 8))
             counts["npc"] += 1
+            after_bytes = buffered_bytes()
+            warnings = [issue.message for issue in mats_for.get(game, mats).report.for_requester(mdl)]
+            report.add(mdl, original_bytes=original_bytes, converted_bytes=max(0, after_bytes - before_bytes),
+                       hash=source_hash, lod=getattr(m, "lod", None), triangles=m.tris, warnings=warnings,
+                       output=out_path, label=label, skin=skin)
             log(f"  {label:14s} skin {skin}, sharing {prev['label']}'s mesh and animations")
             continue
 
@@ -345,6 +377,8 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
                 log(f"  {label}: {len(fold)} small bones follow their parents (the game handles {MAX_PALETTE})")
         if len(used) > MAX_PALETTE:
             log(f"  skip {mdl}: {len(used)} skinned bones (the game handles {MAX_PALETTE})")
+            report.skip(mdl, f"{len(used)} skinned bones (limit {MAX_PALETTE})", original_bytes=original_bytes,
+                        hash=source_hash, label=label)
             continue
         palette = {b: i for i, b in enumerate(used)}
         ragdoll_only = opts.get("ai") == "ragdoll"
@@ -352,6 +386,8 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
             # The 32MB PSP has no room for them. They come after every NPC in npcs.txt, so the other
             # characters keep the same numbers in both packs (multiplayer sends them by number)
             log(f"  skip {label} (ragdoll only: full-detail pack only)")
+            report.skip(mdl, "ragdoll-only character is not in this tier", original_bytes=original_bytes,
+                        hash=source_hash, label=label)
             continue
 
         # Ragdoll skeleton: each skinned bone's nearest skinned ancestor and its bind-pose pivot
@@ -382,7 +418,7 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
         first_mesh = counts["mesh"]
         ranges = []
         for mesh in m.meshes:
-            tex = texture_for(mesh.material, game)
+            tex = texture_for(mesh.material, game, mdl)
             ranges.append((counts["vert"], len(mesh.verts), counts["idx"], len(mesh.tris) * 3))
             mesh_data += struct.pack("<4I2H", counts["vert"], len(mesh.verts), counts["idx"], len(mesh.tris) * 3, tex,
                                      tex_records[tex][3])
@@ -477,6 +513,11 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
                                    "bones": len(used), "seq_ids": seq_ids, "first_rag": first_rag,
                                    "wpn": bytes(wpn_data[-68:]), "crab": crab_data[-8:], "leg": leg_data[-8:],
                                    "face": bytes(face_rec), "hand": hand_rec, "skel": skel_rec})
+        after_bytes = buffered_bytes()
+        warnings = [issue.message for issue in mats_for.get(game, mats).report.for_requester(mdl)]
+        report.add(mdl, original_bytes=original_bytes, converted_bytes=max(0, after_bytes - before_bytes),
+                   hash=source_hash, lod=getattr(m, "lod", None), triangles=m.tris, warnings=warnings,
+                   output=out_path, label=label, skin=skin)
         log(f"  {label:14s} {m.tris:4d} tris, {len(used):2d} bones: {', '.join(baked) or 'ragdoll only'}")
 
     w = PmapWriter(PNPC_MAGIC, PNPC_VERSION)
@@ -509,3 +550,8 @@ def build_npcs(npc_list, gmod_root, out_path, tier_name, log=print):
                                for tw, th, lv, fl, co, lo in tex_records))
     w.write(out_path)
     log(f"  wrote {out_path}: {counts['npc']} NPCs, {size_change(w.raw_size, w.stored_size)}")
+    if own_report:
+        report.write()
+        report.log_summary(log)
+    if cache is not None:
+        cache.record(cache_key, fingerprint, [out_path, manifest_path(out_path)])

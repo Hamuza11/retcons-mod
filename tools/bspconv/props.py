@@ -6,24 +6,25 @@ Layout matches psp/src/ppak_format.h. It uses the same sectioned container as .p
 import os
 import struct
 
+from .cache import model_source_info
+from .config import prop_tiers
 from . import pspimage
 from .materials import MaterialLoader
+from .texture.importance import choose_texture_size, role_for_material
 from .models import load_model, pose_in_sequence
 from .viewmodels import (LOW_DETAIL_MAX_TRIS, LOW_DETAIL_ROOT_LOD, load_arms_only,
                          load_viewmodel, viewmodel_arms_budget)
 from .phy import align_to_mesh, hull_planes, read_convex_pieces, simplify
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
+from .report import BuildReport, manifest_path
 from .vpk import GameFS
 
 PPAK_MAGIC = b"PPAK"
 PPAK_VERSION = 1
 
-TIERS = {
-    "high": {"tex": 128, "max_tris": 800, "root_lod": 0},
-    # PSP-1000: coarser LODs like GMod's Model Detail: Low, and a lower triangle budget
-    "low": {"tex": 64, "max_tris": 300, "root_lod": 2},
-}
+# Presets come from config.py; each row has tex/max_tris/root_lod and per-role overrides.
+TIERS = prop_tiers()
 
 # Vehicles and view models have more separate parts than ordinary props. In low detail they use LOD 1
 # and a larger budget so wheels, hands and moving parts keep their shape.
@@ -119,17 +120,34 @@ def _is_vehicle(mdl_path, flags):
 
 
 def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, max_tris=None, tex_size=None,
-               posed=None):
+               posed=None, report=None, cache=None):
     """Writes a .ppak and returns {model path: index in the pack} for the models that made it in.
     posed: {model path: sequence label ("" = its first)} for models drawn in an animation's pose
-    (a map's prop_dynamics) rather than their reference pose."""
+    (a map's prop_dynamics) rather than their reference pose.
+    A manifest is written beside the pack; `cache` skips unchanged inputs."""
     tier = dict(TIERS[tier_name])
     if max_tris:
         tier["max_tris"] = max_tris
     if tex_size:
         tier["tex"] = tex_size
     fs = fs or GameFS(gmod_root)
-    mats = MaterialLoader(fs)
+    fingerprint = cache_key = None
+    if cache is not None:
+        cache_key = f"props:{os.path.abspath(out_path)}:{tier_name}"
+        fingerprint = cache.model_fingerprint(
+            fs, [m for m, _l, _s, _f in prop_list],
+            extra=(tier_name, tier["max_tris"], tier["tex"], max_tris, tex_size, repr(prop_list),
+                   repr(sorted((posed or {}).items()))))
+        hit = cache.should_skip(cache_key, fingerprint)
+        if hit is not None:
+            log(f"  cached {out_path}")
+            cached = hit.get("index") or {}
+            return {k: tuple(v[:1]) + tuple(tuple(x) if isinstance(x, list) else x for x in (v[1], v[2]))
+                    for k, v in cached.items()}
+    own_report = report is None
+    if own_report:
+        report = BuildReport("props", preset=tier_name, output=out_path, command="props")
+    mats = MaterialLoader(fs, log=log)
     index = {}
 
     tex_index = {}
@@ -145,14 +163,16 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
     hull_planes_out = []     # (nx, ny, nz, d), model space
     hull_points = []         # contact sample points, model space
 
-    def texture_for(path):
+    def texture_for(path, requester=""):
         nonlocal txdt
         if path in tex_index:
+            mats.check_material(mats.get(path, requester=requester), requester)
             return tex_index[path]
-        mat = mats.get(path)
+        mat = mats.get(path, requester=requester)
         keep_alpha = mat.alphatest or mat.translucent
-        img = mats.load_texture(mat, tier["tex"])
-        pt = pspimage.convert(img, tier["tex"], keep_alpha) if img else pspimage.solid((180, 180, 180))
+        limit = choose_texture_size(role_for_material(path, default="prop"), tier["tex"])
+        img = mats.load_texture(mat, limit, requester=requester)
+        pt = pspimage.convert(img, limit, keep_alpha) if img else pspimage.solid((180, 180, 180))
         flags = (BATCH_ALPHATEST if mat.alphatest else 0) | (BATCH_TRANSLUCENT if mat.translucent else 0)
         clut_ofs = len(txdt)
         txdt += pt.clut
@@ -167,24 +187,27 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
         return tex_index[path]
 
     for mdl_path, label, shape, mflags in prop_list:
-        low = tier_name == "low"
+        low = tier.get("engine_tier", "low" if tier_name == "low" else "high") == "low"
         vm = VM_OPTS.get((mdl_path, label))
         vehicle = low and max_tris is None and not vm and _is_vehicle(mdl_path, mflags)
         skin = (mflags >> 24) & 0xFF
         mflags &= 0xFFFFFF
-        # Low-detail view models use their own LOD and budget, unless a caller overrides the budget
+        source_hash, original_bytes = model_source_info(fs, mdl_path)
+        before_bytes = len(txdt) + len(model_data) + len(mesh_data) + len(vert_data) + len(idx_data) + len(hull_data)
+        # View models use their own preset budget and LOD, unless a caller overrides the budget
         # (the map's static props pass one).
-        vm_low = low and max_tris is None
+        vm_low = (vm and vm.get("vm") and not vm.get("vmhands") and max_tris is None)
         try:
             if vm and vm.get("vmhands"):
-                vm_tris = LOW_DETAIL_MAX_TRIS if vm_low else tier["max_tris"]
+                vm_tris = tier.get("viewmodel_max_tris", LOW_DETAIL_MAX_TRIS) if max_tris is None else tier["max_tris"]
                 m = load_arms_only(fs, mdl_path, VM_ARMS, viewmodel_arms_budget(vm_tris))
-            elif vm and vm.get("vm"):
-                vm_tris = LOW_DETAIL_MAX_TRIS if vm_low else tier["max_tris"]
-                vm_root = LOW_DETAIL_ROOT_LOD if vm_low else tier["root_lod"]
+            elif vm_low:
+                vm_tris = tier.get("viewmodel_max_tris", LOW_DETAIL_MAX_TRIS)
+                vm_root = tier.get("viewmodel_root_lod", LOW_DETAIL_ROOT_LOD)
                 m = load_viewmodel(fs, mdl_path, VM_ARMS, vm_tris, skin, root_lod=vm_root)
             elif vehicle:
-                m = load_model(fs, mdl_path, LOW_VEHICLE_MAX_TRIS, skin, root_lod=LOW_VEHICLE_ROOT_LOD)
+                m = load_model(fs, mdl_path, tier.get("vehicle_max_tris", LOW_VEHICLE_MAX_TRIS), skin,
+                               root_lod=tier.get("vehicle_root_lod", LOW_VEHICLE_ROOT_LOD))
             else:
                 m = load_model(fs, mdl_path, tier["max_tris"], skin, root_lod=tier["root_lod"])
                 if m is not None and posed and mdl_path in posed:
@@ -194,16 +217,18 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
                     mesh.material = f"hue{vm['hue']}:{mesh.material}"
         except (ValueError, struct.error, IndexError, KeyError) as e:
             log(f"  skip {mdl_path}: {e}")
+            report.skip(mdl_path, f"{type(e).__name__}: {e}", original_bytes=original_bytes, hash=source_hash)
             continue
         if m is None:
             log(f"  skip {mdl_path}: not found")
+            report.skip(mdl_path, "model not found or no valid LOD", original_bytes=original_bytes, hash=source_hash)
             continue
         size = [m.maxs[k] - m.mins[k] for k in range(3)]
         volume = max(1.0, size[0] * size[1] * size[2])
         mass = m.mass if m.mass else min(1000.0, max(2.0, volume * 0.0004))
         first_mesh = nmeshes
         for mesh in m.meshes:
-            tex = texture_for(mesh.material)
+            tex = texture_for(mesh.material, mdl_path)
             flags = tex_records[tex][3]
             mesh_data += struct.pack("<4I2H", nverts, len(mesh.verts), nidx, len(mesh.tris) * 3, tex, flags)
             for v in mesh.verts:
@@ -237,6 +262,11 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
                                   m.tris, shape | mflags, surface)
         index[mdl_path] = (nmodels, m.mins, m.maxs)
         nmodels += 1
+        after_bytes = len(txdt) + len(model_data) + len(mesh_data) + len(vert_data) + len(idx_data) + len(hull_data)
+        warnings = [issue.message for issue in mats.report.for_requester(mdl_path)]
+        report.add(mdl_path, original_bytes=original_bytes, converted_bytes=max(0, after_bytes - before_bytes),
+                   hash=source_hash, lod=m.lod, triangles=m.tris, warnings=warnings, output=out_path,
+                   label=label)
         log(f"  {label:24s} {m.tris:4d} tris (lod {m.lod})  mass {mass:6.1f}  "
             f"size {size[0]:.0f}x{size[1]:.0f}x{size[2]:.0f}  {m.surfaceprop or '-'}"
             f"{f'  hull {len(pieces)} pieces' if pieces else ''}")
@@ -261,4 +291,10 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
     w.replace("TEXS", tex_data)
     w.write(out_path)
     log(f"  wrote {out_path}: {nmodels} props, {len(tex_records)} textures, {size_change(w.raw_size, w.stored_size)}")
+    if own_report:
+        report.write()
+        report.log_summary(log)
+    if cache is not None:
+        cache.record(cache_key, fingerprint, [out_path, manifest_path(out_path)],
+                     index={k: [v[0], list(v[1]), list(v[2])] for k, v in index.items()})
     return index

@@ -16,6 +16,7 @@ import os
 
 from .gma import CACHE, read_gma, workshop_items
 from .pakpack import raw_size
+from .report import atomic_write, atomic_write_text
 
 LIST_NAME = "workshop.txt"
 MAX_NAME = 26  # the game keeps map names in 32 bytes, with ".low" after them
@@ -47,14 +48,11 @@ def _scan(item, path):
         for name, blob in files.items():
             dst = os.path.join(d, *name.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, "wb") as f:
-                f.write(blob)
+            atomic_write(dst, blob)
         marker = os.path.join(d, ".extracted")
         if not os.path.exists(marker):
-            with open(marker, "w", encoding="utf-8") as f:
-                f.write(title)
-    with open(note, "w", encoding="utf-8") as f:
-        f.write("\n".join([title] + bsps) + "\n")
+            atomic_write_text(marker, title)
+    atomic_write_text(note, "\n".join([title] + bsps) + "\n")
     return title, bsps
 
 
@@ -132,9 +130,8 @@ def write_list(maps, out_dir):
         if os.path.exists(os.path.join(out_dir, name + ".pmap")) or os.path.exists(os.path.join(out_dir, name + ".low.pmap")):
             lines.append(f"{name}|{title.replace('|', '/')}|{item}")
     path = os.path.join(out_dir, LIST_NAME)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("# Maps from the GMod Workshop (tools/bspconv.sh workshop): name|addon|item\n")
-        f.write("\n".join(lines) + ("\n" if lines else ""))
+    atomic_write_text(path, "# Maps from the GMod Workshop (tools/bspconv.sh workshop): name|addon|item\n"
+                      + "\n".join(lines) + ("\n" if lines else ""))
     return len(lines)
 
 

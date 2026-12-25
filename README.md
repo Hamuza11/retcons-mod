@@ -629,6 +629,7 @@ After a full build, you can redo individual steps from the `retcons-mod` folder 
 | Build NPCs and ragdolls | `tools/bspconv.sh npcs` | `tools/npcs.txt` |
 | Build animated first-person weapons | `tools/bspconv.sh vmodels` | the `vm` models in `tools/props.txt` |
 | Build sounds | `tools/bspconv.sh sounds` | `tools/sounds.txt` |
+| Preview first-person poses | `tools/bspconv.sh preview <model.mdl> [--arms ARMS.mdl] [-o sheet.png]` | converted weapon and arm meshes |
 | Build fonts, spawn icons, map thumbnails | `tools/bspconv.sh ui` | the lists above |
 | Compress or upgrade data in place | `tools/bspconv.sh packdata [--dry-run]` | an existing data folder from 1.17.0 or earlier |
 | Create a playable folder under 128 MB | `tools/bspconv.sh fitdata --out "$PWD/psp/data_128mb" [--budget-mb 128] [--with-extras]` | an existing data folder |
@@ -653,6 +654,44 @@ space, while small chunks stay RPKZ (zlib) when it is smaller. Extra-prop models
 - **Weapons:** GMod's `c_` models with the player's arms bone-merged go into `vmodels.pvmd` and
   `vmodels.low.pvmd`, with draw, idle, fire, and reload animations. Without these files, the game displays the
   static prop-pack models.
+
+### Presets, manifests and the build cache
+
+`convert`, `props`, `npcs`, `sounds` and `vmodels` accept
+`--preset ultra-low|low|balanced|high`. `ultra-low` writes `.low` files, `low` keeps the old low-detail
+budgets, `balanced` writes full-detail files with middle budgets, and `high` keeps the old full-detail
+settings. Without `--preset`, the old `--tier high|low|both` choices work as before; with no flags,
+both files are built. `npcs` also keeps `npcs.ps2.pnpc` and the old `--tier` choices.
+
+Map, prop, NPC, view-model, sound, extra-prop, UI and Workshop builds print a summary with original
+size, converted size, savings and skipped assets. Each build writes a JSON manifest as
+`<output>.manifest.json` (for example `props.ppak.manifest.json`) with the source path, content hash,
+preset, LOD, triangle count, warnings and skipped entries. `convert`, `props`, `npcs`, `sounds` and
+`vmodels` also keep `.bspconv-cache.json` in the output folder: an unchanged build is skipped only when
+its input fingerprint and recorded output files (including the manifest) still match. `extras`, `ui`
+and `workshop` rebuild every time. Outputs and manifests are replaced atomically, and `PmapWriter`
+checks PMAP sections before compression.
+
+Map conversion validates BSP lump ranges, face/edge/texinfo/dispinfo/lightmap/leaf/entity indices and
+visibility rows. It checks each PVS row against the source cluster visibility before writing. The
+converter version is 2.0.0; PMAP v7, RPKX/RPKZ and all old pack formats stay compatible.
+
+`tools/bspconv.sh preview <model.mdl> --arms <arms.mdl> -o sheet.png` renders idle, draw, fire and
+reload poses into one contact sheet with the same meshes and merged skeleton as `vmodels`. Missing
+actions become labelled placeholder tiles. Options include `--tier ultra-low|low|balanced|high`,
+`--skin N`, `--size PX` and `--no-arms`.
+
+These checks pass on synthetic fixtures. Real game assets and a PSP/PPSSPP run were not available for
+this rewrite, so real-asset output, map sizes/RAM and on-device rendering are unverified.
+
+Run all converter tests from the `retcons-mod` folder with:
+
+```bash
+python3 tools/tests/run_all.py
+```
+
+`tools/tests/make_smoke_data.py` still writes a small synthetic data folder without Valve files for a
+PPSSPP smoke test; see [docs/STORAGE.md](docs/STORAGE.md).
 
 ### Publishing a release
 

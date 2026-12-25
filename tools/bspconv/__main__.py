@@ -81,17 +81,23 @@ def _map_base(bsp):
     return base
 
 
-def _convert_bsp(bsp, gmod, out_dir, tier, base):
+def _convert_bsp(bsp, gmod, out_dir, tier, base, preset=None):
+    from .cache import BuildCache
+    from .config import normalize_preset, preset_suffix, preset_targets
     from .convert import convert_map
     from .nav import nav_for_map
 
     os.makedirs(out_dir, exist_ok=True)
-    tiers = ["high", "low"] if tier == "both" else [tier]
-    for t in tiers:
-        suffix = "" if t == "high" else ".low"
+    if preset:
+        targets = [normalize_preset(preset)]
+    else:
+        targets = preset_targets(tier)
+    cache = BuildCache(os.path.join(out_dir, ".bspconv-cache.json"))
+    for t in targets:
+        suffix = preset_suffix(t)
         out = os.path.join(out_dir, f"{base}{suffix}.pmap")
         print(f"{base} [{t}]")
-        convert_map(bsp, gmod, out, t)
+        convert_map(bsp, gmod, out, t, cache=cache)
     print(nav_for_map(bsp, out_dir))
 
 
@@ -158,10 +164,10 @@ def cmd_convert(args):
             print(f"no installed maps in {args.maps}")
             return
         for _line, bsp in found:
-            _convert_bsp(bsp, args.gmod, args.out, args.tier, _map_base(bsp))
+            _convert_bsp(bsp, args.gmod, args.out, args.tier, _map_base(bsp), preset=getattr(args, "preset", None))
         return
     bsp = _resolve_bsp(args.bsp, args.gmod)
-    _convert_bsp(bsp, args.gmod, args.out, args.tier, _map_base(bsp))
+    _convert_bsp(bsp, args.gmod, args.out, args.tier, _map_base(bsp), preset=getattr(args, "preset", None))
 
 
 def cmd_maps(args):
@@ -208,7 +214,17 @@ def cmd_workshop(args):
                                      out=os.path.dirname(os.path.abspath(args.out)), gmod=args.gmod))
 
 
+def _preset_targets(args, include_ps2=False):
+    from .config import normalize_preset, preset_targets
+
+    if getattr(args, "preset", None):
+        return [normalize_preset(args.preset)]
+    return preset_targets(args.tier, include_ps2=include_ps2)
+
+
 def cmd_props(args):
+    from .cache import BuildCache
+    from .config import preset_suffix
     from .props import build_pack, read_prop_list
 
     from .npcbuild import GAME_DIRS
@@ -217,46 +233,55 @@ def cmd_props(args):
 
     os.makedirs(args.out, exist_ok=True)
     plist = read_prop_list(args.list)
-    tiers = ["high", "low"] if args.tier == "both" else [args.tier]
-    for t in tiers:
-        suffix = "" if t == "high" else ".low"
+    cache = BuildCache(os.path.join(args.out, ".bspconv-cache.json"))
+    for t in _preset_targets(args):
+        suffix = preset_suffix(t)
         print(f"props [{t}]")
         # TF2's weapons (what its mercenaries hold) come from TF2, searched only after GMod's own files
         fs = GameFS(args.gmod, fallback_dirs=[game_dir(d) for d in GAME_DIRS["tf"]])
-        build_pack(plist, args.gmod, os.path.join(args.out, f"props{suffix}.ppak"), t, fs=fs)
+        build_pack(plist, args.gmod, os.path.join(args.out, f"props{suffix}.ppak"), t, fs=fs, cache=cache)
 
 
 def cmd_sounds(args):
+    from .cache import BuildCache
+    from .config import normalize_preset, preset_suffix
     from .sounds import build_pack, read_sound_list
 
     os.makedirs(args.out, exist_ok=True)
     slist = read_sound_list(args.list)
+    cache = BuildCache(os.path.join(args.out, ".bspconv-cache.json"))
+    if getattr(args, "preset", None):
+        targets = [normalize_preset(args.preset)]
+    else:
+        targets = ["high", "low"] if args.tier == "both" else [args.tier]
     # Both detail levels use the PSP's full 44.1 kHz output.
-    for tier in (("high",) if args.tier == "both" else (args.tier,)):
-        suffix = "" if tier == "high" else ".low"
+    for tier in targets:
+        suffix = preset_suffix(tier)
         print(f"sounds [{tier}]")
-        build_pack(slist, args.gmod, os.path.join(args.out, f"sounds{suffix}.psnd"), 44100)
-    if args.tier == "both":
-        import shutil
-
-        shutil.copyfile(os.path.join(args.out, "sounds.psnd"), os.path.join(args.out, "sounds.low.psnd"))
+        build_pack(slist, args.gmod, os.path.join(args.out, f"sounds{suffix}.psnd"), 44100, cache=cache)
 
 
 def cmd_npcs(args):
+    from .cache import BuildCache
+    from .config import preset_suffix
     from .npcbuild import build_npcs, read_npc_list
 
     os.makedirs(args.out, exist_ok=True)
     nlist = read_npc_list(args.list)
-    for t in (["high", "low", "ps2"] if args.tier == "both" else [args.tier]):
+    cache = BuildCache(os.path.join(args.out, ".bspconv-cache.json"))
+    for t in _preset_targets(args, include_ps2=True):
         print(f"npcs [{t}]")
-        build_npcs(nlist, args.gmod, os.path.join(args.out, f"npcs{'' if t == 'high' else '.' + t}.pnpc"), t)
+        suffix = ".ps2" if t == "ps2" else preset_suffix(t)
+        build_npcs(nlist, args.gmod, os.path.join(args.out, f"npcs{suffix}.pnpc"), t, cache=cache)
 
 
 def cmd_vmodels(args):
+    from .cache import BuildCache
     from .vmbuild import build_from_list
 
     os.makedirs(args.out, exist_ok=True)
-    build_from_list(args.list, args.gmod, args.out, ["high", "low"] if args.tier == "both" else [args.tier])
+    cache = BuildCache(os.path.join(args.out, ".bspconv-cache.json"))
+    build_from_list(args.list, args.gmod, args.out, _preset_targets(args), cache=cache)
 
 
 def cmd_extras(args):
@@ -282,6 +307,21 @@ def cmd_fitdata(args):
     from .fitdata import fit_data
 
     fit_data(args.data, args.out, int(args.budget_mb * 1024 * 1024), with_extras=args.with_extras)
+
+
+def cmd_preview(args):
+    from . import preview as preview_mod
+
+    try:
+        fs = preview_mod._fs_from_steam(args.gmod)
+        meta = preview_mod.preview_viewmodel(fs, args.model, "" if args.no_arms else args.arms,
+                                             args.out, tier=args.tier, skin=args.skin, size=args.size)
+    except (OSError, ValueError) as exc:
+        sys.exit(f"error: {exc}")
+    print(f"{meta['path']}: {meta['width']}x{meta['height']}, "
+          f"{len(meta['present'])}/4 poses, {meta['triangles']} tris")
+    for label in meta["missing"]:
+        print(f"  missing animation: {label}")
 
 
 def cmd_ui(args):
@@ -346,7 +386,10 @@ def main(argv=None):
                     help="convert every map in this list that is installed (default: maps.txt); maps from "
                          "games you do not have are skipped")
     pc.add_argument("-o", "--out", default="../psp/data/maps")
-    pc.add_argument("--tier", choices=["high", "low", "both"], default="both")
+    pc.add_argument("--tier", choices=["high", "low", "both"], default="both",
+                    help="legacy detail choice (use --preset for Ultra Low/Balanced/High)")
+    pc.add_argument("--preset", choices=["ultra-low", "low", "balanced", "high"], default=None,
+                    help="quality preset (overrides --tier)")
     pc.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pc.set_defaults(func=cmd_convert)
 
@@ -377,6 +420,8 @@ def main(argv=None):
     pp.add_argument("--list", default="props.txt")
     pp.add_argument("-o", "--out", default="../psp/data")
     pp.add_argument("--tier", choices=["high", "low", "both"], default="both")
+    pp.add_argument("--preset", choices=["ultra-low", "low", "balanced", "high"], default=None,
+                    help="quality preset (overrides --tier)")
     pp.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pp.set_defaults(func=cmd_props)
 
@@ -384,6 +429,8 @@ def main(argv=None):
     ps.add_argument("--list", default="sounds.txt")
     ps.add_argument("-o", "--out", default="../psp/data")
     ps.add_argument("--tier", choices=["high", "low", "both"], default="both")
+    ps.add_argument("--preset", choices=["ultra-low", "low", "balanced", "high"], default=None,
+                    help="quality preset (overrides --tier)")
     ps.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     ps.set_defaults(func=cmd_sounds)
 
@@ -391,6 +438,8 @@ def main(argv=None):
     pn.add_argument("--list", default="npcs.txt")
     pn.add_argument("-o", "--out", default="../psp/data")
     pn.add_argument("--tier", choices=["high", "low", "ps2", "both"], default="both")
+    pn.add_argument("--preset", choices=["ultra-low", "low", "balanced", "high"], default=None,
+                    help="quality preset (overrides --tier)")
     pn.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pn.set_defaults(func=cmd_npcs)
 
@@ -398,8 +447,21 @@ def main(argv=None):
     pv.add_argument("--list", default="props.txt")
     pv.add_argument("-o", "--out", default="../psp/data")
     pv.add_argument("--tier", choices=["high", "low", "both"], default="both")
+    pv.add_argument("--preset", choices=["ultra-low", "low", "balanced", "high"], default=None,
+                    help="quality preset (overrides --tier)")
     pv.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pv.set_defaults(func=cmd_vmodels)
+
+    pvp = sub.add_parser("preview", help="render idle/draw/fire/reload contact sheet for a first-person model")
+    pvp.add_argument("model", help="weapon model path inside GMod, e.g. models/weapons/v_pistol.mdl")
+    pvp.add_argument("--arms", default="models/weapons/c_arms_citizen.mdl")
+    pvp.add_argument("--no-arms", action="store_true", help="preview the weapon without arms")
+    pvp.add_argument("-o", "--out", default="viewmodel_preview.png")
+    pvp.add_argument("--tier", choices=["ultra-low", "low", "balanced", "high"], default="low")
+    pvp.add_argument("--skin", type=int, default=0)
+    pvp.add_argument("--size", type=int, default=256)
+    pvp.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
+    pvp.set_defaults(func=cmd_preview)
 
     px = sub.add_parser("extras", help="build the extra props (thousands of models from the Source games, loaded on demand)")
     px.add_argument("--props", default="props.txt", help="the core prop list (its models are left out)")

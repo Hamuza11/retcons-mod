@@ -20,15 +20,20 @@ Sections (same container as .pmap):
   "TEXS" / "TXDT": as in .pmap
 """
 
+import os
 import struct
 
 from . import pspimage
 from .animation import AnimDesc, Skeleton, StudioFile, mat_mul, quat_matrix
+from .cache import model_source_info
+from .config import preset_suffix, viewmodel_tiers
 from .materials import MaterialLoader
+from .texture.importance import choose_texture_size, role_for_material
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
 from .props import VM_ARMS, VM_OPTS, read_prop_list
-from .viewmodels import LOW_DETAIL_MAX_TRIS, LOW_DETAIL_ROOT_LOD, load_viewmodel_parts
+from .report import BuildReport, manifest_path
+from .viewmodels import load_viewmodel_parts
 from .vpk import GameFS
 
 PVMD_MAGIC = b"PVMD"
@@ -49,15 +54,9 @@ ACTS = {
 }
 MAX_PALETTE = 96  # vmodel.c's limit
 
-# Baking rates: the long idles (breathing) are slow, the actions need more frames
-TIERS = {
-    "high": {"tex": 128, "skin_tex": 256, "weapon_tris": 450, "arms_tris": 350, "max_tris": 800,
-             "root_lod": 0, "idle_fps": 10.0, "idle_max": 40, "fps": 20.0, "max": 48},
-    # PSP-1000: separate weapon and arm budgets, with fingers kept and a larger skin texture
-    "low": {"tex": 64, "skin_tex": 128, "weapon_tris": 280, "arms_tris": 360,
-            "max_tris": LOW_DETAIL_MAX_TRIS, "root_lod": LOW_DETAIL_ROOT_LOD,
-            "idle_fps": 4.0, "idle_max": 16, "fps": 10.0, "max": 24},
-}
+# Baking rates: the long idles (breathing) are slow, the actions need more frames.
+# Presets come from config.py; each row has tex/skin_tex/budgets/rates and LOD overrides.
+TIERS = viewmodel_tiers()
 
 
 def _find(sk, kind):
@@ -90,24 +89,42 @@ def _q16(m):
     return out
 
 
-def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
+def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print, report=None, cache=None):
     tier = TIERS[tier_name]
     fs = GameFS(gmod_root)
-    mats = MaterialLoader(fs)
+    vm_models = [(mdl, label, flags) for mdl, label, _shape, flags in prop_list
+                 if VM_OPTS.get((mdl, label), {}).get("vm")]
+    cache_key = fingerprint = None
+    if cache is not None:
+        cache_key = f"vmodels:{os.path.abspath(out_path)}:{tier_name}"
+        fingerprint = cache.model_fingerprint(
+            fs, [m for m, _l, _f in vm_models] + [VM_ARMS],
+            extra=(tier_name, repr(tier), repr(prop_list),
+                   repr(sorted((k, VM_OPTS[k]) for k in VM_OPTS))))
+        hit = cache.should_skip(cache_key, fingerprint)
+        if hit is not None:
+            log(f"  cached {out_path}")
+            return
+    own_report = report is None
+    if own_report:
+        report = BuildReport("vmodels", preset=tier_name, output=out_path, command="vmodels")
+    mats = MaterialLoader(fs, log=log)
     tex_index, tex_records = {}, []
     txdt = bytearray()
     vm_data, mesh_data, vert_data, idx_data, seq_data, mat_data = (bytearray() for _ in range(6))
     counts = {"vm": 0, "mesh": 0, "vert": 0, "idx": 0, "seq": 0, "mat": 0}
 
-    def texture_for(path, size=None):
+    def texture_for(path, size=None, requester="", role=None):
         nonlocal txdt
         size = tier["tex"] if size is None else size
+        size = choose_texture_size(role or role_for_material(path, default="viewmodel"), size)
         key = (path, size)
         if key in tex_index:
+            mats.check_material(mats.get(path, requester=requester), requester)
             return tex_index[key]
-        mat = mats.get(path)
+        mat = mats.get(path, requester=requester)
         keep_alpha = mat.alphatest or mat.translucent
-        img = mats.load_texture(mat, size)
+        img = mats.load_texture(mat, size, requester=requester)
         pt = pspimage.convert(img, size, keep_alpha) if img else pspimage.solid((180, 180, 180))
         flags = (BATCH_ALPHATEST if mat.alphatest else 0) | (BATCH_TRANSLUCENT if mat.translucent else 0)
         clut = len(txdt)
@@ -126,24 +143,36 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
         StudioFile(fs, VM_ARMS)
     except (ValueError, struct.error) as e:
         log(f"  skip vmodels: {e} (using the prop pack's still weapon models instead)")
+        for mdl, label, _flags in vm_models:
+            source_hash, original_bytes = model_source_info(fs, mdl)
+            report.skip(mdl, f"arms model unreadable: {e}", original_bytes=original_bytes, hash=source_hash, label=label)
+        if own_report:
+            report.write()
+            report.log_summary(log)
         return
     for mdl, label, _shape, flags in prop_list:
         vm = VM_OPTS.get((mdl, label))
         if not vm or not vm.get("vm"):
             continue
         skin = (flags >> 24) & 0xFF
+        source_hash, original_bytes = model_source_info(fs, mdl)
+        before_bytes = sum(len(x) for x in (txdt, vm_data, mesh_data, vert_data, idx_data, seq_data, mat_data))
         try:
             sk = Skeleton(fs, mdl)
             weapon, arms = load_viewmodel_parts(fs, mdl, VM_ARMS, tier["max_tris"], skin, tier["root_lod"],
                                                 weapon_tris=tier["weapon_tris"], arms_tris=tier["arms_tris"])
         except (ValueError, struct.error, IndexError, KeyError) as e:
             log(f"  skip {label}: {e}")
+            report.skip(mdl, f"{type(e).__name__}: {e}", original_bytes=original_bytes, hash=source_hash, label=label)
             continue
         if weapon is None:
             log(f"  skip {label}: not found")
+            report.skip(mdl, "model not found or no valid LOD", original_bytes=original_bytes, hash=source_hash, label=label)
             continue
         if arms is None:
             log(f"  skip {label}: arms model has no valid hand LOD")
+            report.skip(mdl, "arms model has no valid hand LOD", original_bytes=original_bytes,
+                        hash=source_hash, label=label)
             continue
 
         # Palette entries: ("w", weapon bone) or ("a", arm bone, the matched weapon bone)
@@ -171,6 +200,8 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
                 meshes.append((mesh.material, verts, mesh.tris, True))
         if len(entries) > MAX_PALETTE:
             log(f"  skip {label}: {len(entries)} skinned bones (the game handles {MAX_PALETTE})")
+            report.skip(mdl, f"{len(entries)} skinned bones (limit {MAX_PALETTE})", original_bytes=original_bytes,
+                        hash=source_hash, label=label)
             continue
 
         def palette(world):
@@ -186,7 +217,8 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
 
         first_mesh = counts["mesh"]
         for material, verts, tris, is_arms in meshes:
-            tex = texture_for(material, tier["skin_tex"] if is_arms else tier["tex"])
+            tex = texture_for(material, tier["skin_tex"] if is_arms else tier["tex"],
+                              requester=mdl, role="hand" if is_arms else "weapon")
             mesh_data += struct.pack("<4I2H", counts["vert"], len(verts), counts["idx"], len(tris) * 3, tex,
                                      tex_records[tex][3])
             for v, p in verts:
@@ -238,6 +270,11 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
                                *seq_ids, *lo, *hi)
         counts["vm"] += 1
         tris = sum(len(t) for _m, _v, t, _a in meshes)
+        after_bytes = sum(len(x) for x in (txdt, vm_data, mesh_data, vert_data, idx_data, seq_data, mat_data))
+        warnings = [issue.message for issue in mats.report.for_requester(mdl)]
+        report.add(mdl, original_bytes=original_bytes, converted_bytes=max(0, after_bytes - before_bytes),
+                   hash=source_hash, lod=getattr(weapon, "lod", None), triangles=tris, warnings=warnings,
+                   output=out_path, label=label, arms_lod=getattr(arms, "arms_lod", None))
         log(f"  {label:14s} {tris:4d} tris, {len(entries):2d} bones: {', '.join(baked)}")
 
     w = PmapWriter(PVMD_MAGIC, PVMD_VERSION)
@@ -255,12 +292,18 @@ def build_vmodels(prop_list, gmod_root, out_path, tier_name, log=print):
                                for tw, th, lv, fl, co, lo_ in tex_records))
     w.write(out_path)
     log(f"  wrote {out_path}: {counts['vm']} weapons, {size_change(w.raw_size, w.stored_size)}")
+    if own_report:
+        report.write()
+        report.log_summary(log)
+    if cache is not None:
+        cache.record(cache_key, fingerprint, [out_path, manifest_path(out_path)])
 
 
-def build_from_list(list_path, gmod_root, out_dir, tier_names, log=print):
+def build_from_list(list_path, gmod_root, out_dir, tier_names, log=print, cache=None):
     import os
 
     plist = read_prop_list(list_path)  # also fills VM_OPTS
     for t in tier_names:
         log(f"vmodels [{t}]")
-        build_vmodels(plist, gmod_root, os.path.join(out_dir, f"vmodels{'' if t == 'high' else '.' + t}.pvmd"), t, log)
+        suffix = preset_suffix(t) if t != "ps2" else ".ps2"
+        build_vmodels(plist, gmod_root, os.path.join(out_dir, f"vmodels{suffix}.pvmd"), t, log, cache=cache)
