@@ -267,12 +267,12 @@ def test_low_detail_viewmodel_and_vehicle():
 def test_shared_viewmodel_budget():
     from bspconv import viewmodels
 
-    check(viewmodels.LOW_DETAIL_MAX_TRIS == 640, "low view models use the larger separate role cap")
-    check(viewmodels.viewmodel_budgets(640) == (280, 360),
-          "low tier gives the weapon 280 and the arms 360 triangles")
+    check(viewmodels.LOW_DETAIL_MAX_TRIS == 744, "low view models use the larger separate role cap")
+    check(viewmodels.viewmodel_budgets(744) == (384, 360),
+          "low tier gives the weapon 384 and the arms 360 triangles")
     check(viewmodels.viewmodel_budgets(800) == (450, 350),
           "high tier gives the weapon 450 and the arms 350 triangles")
-    check(viewmodels.viewmodel_weapon_budget(640) == 280, "weapon budget is separate from the arms")
+    check(viewmodels.viewmodel_weapon_budget(744) == 384, "weapon budget is separate from the arms")
 
     fs = MemoryFS()
     arm_bones, arm_idx = arm_bone_table()
@@ -282,7 +282,7 @@ def test_shared_viewmodel_budget():
     arms = add_fixture(fs, "vm_arms", arms_parts(arm_bones, arm_idx), version=44, bones=arm_bones)
     w, a = viewmodels.load_viewmodel_parts(fs, weapon, arms, viewmodels.LOW_DETAIL_MAX_TRIS)
     check(w is not None and a is not None, "weapon and arms both load")
-    check(w.tris <= viewmodels.LOW_WEAPON_TRIS, f"weapon {w.tris} exceeds its 280-triangle budget")
+    check(w.tris <= viewmodels.LOW_WEAPON_TRIS, f"weapon {w.tris} exceeds its {viewmodels.LOW_WEAPON_TRIS}-triangle budget")
     check(a.tris <= viewmodels.LOW_ARMS_TRIS, f"arms {a.tris} exceed their 360-triangle budget")
     check(w.tris + a.tris <= viewmodels.LOW_DETAIL_MAX_TRIS, "both stay within the low-tier cap")
     validate_model(w, budget=viewmodels.LOW_WEAPON_TRIS)

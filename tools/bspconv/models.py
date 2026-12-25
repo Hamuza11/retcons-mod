@@ -39,11 +39,11 @@ class StudioModel:
 
 
 def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None, root_lod=0,
-               strict=False):
+               strict=False, prefer_detail=False):
     """Loads a studio model through the strict readers and canonical mesh in bspconv.model."""
     from .model.load import load_model as _load
     return _load(fs, mdl_path, max_tris, skin=skin, decimate=decimate, bodygroups=bodygroups,
-                 force_lod=force_lod, root_lod=root_lod, strict=strict)
+                 force_lod=force_lod, root_lod=root_lod, strict=strict, prefer_detail=prefer_detail)
 
 
 def load_model_lods(fs, mdl_path, skin=0, bodygroups=None):

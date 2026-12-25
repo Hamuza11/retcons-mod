@@ -19,7 +19,7 @@ IDLE_ACTS = ("ACT_VM_IDLE", "ACT_VM_IDLE_LOWERED", "ACT_VM_DRAW")
 HIGH_WEAPON_TRIS = 450
 HIGH_ARMS_TRIS = 350
 HIGH_DETAIL_MAX_TRIS = HIGH_WEAPON_TRIS + HIGH_ARMS_TRIS
-LOW_WEAPON_TRIS = 280
+LOW_WEAPON_TRIS = 384
 LOW_ARMS_TRIS = 360
 LOW_DETAIL_MAX_TRIS = LOW_WEAPON_TRIS + LOW_ARMS_TRIS
 LOW_DETAIL_ROOT_LOD = 1
@@ -168,13 +168,15 @@ def merge_arms(weapon_bones, arms, arms_path="<arms>"):
 
 def load_viewmodel_parts(fs, mdl_path, arms_path, max_tris=None, skin=0, root_lod=0,
                          weapon_tris=None, arms_tris=None):
-    """Loads the weapon and its arms with separate role budgets and a strict arm bone map."""
+    """Loads the weapon and its arms with separate role budgets and a strict arm bone map.
+    Close-up LOD preference keeps the weapon body at its most detailed usable LOD instead of
+    dropping to a tiny far-distance LOD that leaves parts out."""
     w_budget, a_budget = viewmodel_budgets(max_tris)
     if weapon_tris is not None:
         w_budget = weapon_tris
     if arms_tris is not None:
         a_budget = arms_tris
-    weapon = load_model(fs, mdl_path, w_budget, skin, root_lod=root_lod, strict=True)
+    weapon = load_model(fs, mdl_path, w_budget, skin, root_lod=root_lod, strict=True, prefer_detail=True)
     if weapon is None:
         return None, None
     if not arms_path or a_budget <= 0:

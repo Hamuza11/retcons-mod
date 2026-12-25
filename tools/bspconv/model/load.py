@@ -262,9 +262,14 @@ def load_canonical_lods(fs, mdl_path, skin=0, bodygroups=None):
 
 
 def load_canonical(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None,
-                   root_lod=0, strict=False):
+                   root_lod=0, strict=False, prefer_detail=False):
     """Loads and simplifies canonical meshes. Returns (meshes, SimplifyReport | None, info)
-    or None when the model files are missing or a forced LOD is not valid."""
+    or None when the model files are missing or a forced LOD is not valid.
+
+    prefer_detail: close-up models (first-person weapons) use the most detailed authored LOD
+    that fits the budget when it fills at least two thirds of it. Otherwise they simplify the
+    nearest LOD above the budget to the budget, even if it is finer than root_lod, so parts
+    are not lost to a far-distance LOD."""
     built = _build_candidates(fs, mdl_path, skin, bodygroups)
     if built is None:
         return None
@@ -277,15 +282,31 @@ def load_canonical(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=Non
         if force_lod not in candidates:
             return None
         chosen = force_lod
+    elif prefer_detail:
+        # A first-person weapon must keep its parts. Use the most detailed LOD that fits when
+        # it fills at least two thirds of the budget. Otherwise simplify the nearest LOD that
+        # is still above the budget; do not drop to a tiny far-distance LOD, even when
+        # root_lod would skip a more detailed LOD.
+        fitting = [lod for lod in valid_lods if candidates[lod][1] <= max_tris]
+        if fitting and candidates[fitting[0]][1] * 3 >= max_tris * 2:
+            chosen = fitting[0]
+        else:
+            richer = [lod for lod in valid_lods if candidates[lod][1] > max_tris]
+            if richer:
+                chosen = min(richer, key=lambda lod: (candidates[lod][1], lod))
+            else:
+                chosen = fitting[0]
     else:
         start = max(0, min(int(root_lod), max(valid_lods)))
-        fitting = [lod for lod in valid_lods if lod >= start and candidates[lod][1] <= max_tris]
+        pool = [lod for lod in valid_lods if lod >= start]
+        fitting = [lod for lod in pool if candidates[lod][1] <= max_tris]
         if fitting:
             chosen = fitting[0]
         else:
-            chosen = min(valid_lods, key=lambda lod: (candidates[lod][1], lod))
+            chosen = min(pool, key=lambda lod: (candidates[lod][1], lod))
+    if force_lod is None:
         total = candidates[chosen][1]
-        limit = max_tris * (1.0 if (strict or root_lod > 0) else 1.5)
+        limit = max_tris * (1.0 if (strict or root_lod > 0 or prefer_detail) else 1.5)
         if decimate and total > limit:
             report = simplify_model(candidates[chosen][0], max_tris)
     meshes, _total = candidates[chosen]
@@ -326,10 +347,11 @@ def load_model_lods(fs, mdl_path, skin=0, bodygroups=None):
 
 
 def load_model(fs, mdl_path, max_tris, skin=0, decimate=True, bodygroups=None, force_lod=None, root_lod=0,
-               strict=False):
+               strict=False, prefer_detail=False):
     """Strict replacement for the old models.load_model with the same call contract."""
     result = load_canonical(fs, mdl_path, max_tris, skin=skin, decimate=decimate,
-                            bodygroups=bodygroups, force_lod=force_lod, root_lod=root_lod, strict=strict)
+                            bodygroups=bodygroups, force_lod=force_lod, root_lod=root_lod, strict=strict,
+                            prefer_detail=prefer_detail)
     if result is None:
         return None
     meshes, report, info = result

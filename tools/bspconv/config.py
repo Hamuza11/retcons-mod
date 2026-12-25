@@ -55,12 +55,12 @@ PRESETS = {
         "prop": {
             "tex": 64, "max_tris": 300, "root_lod": 2,
             "vehicle_max_tris": 600, "vehicle_root_lod": 1,
-            "viewmodel_max_tris": 640, "viewmodel_root_lod": 1,
+            "viewmodel_max_tris": 744, "viewmodel_root_lod": 1,
             "static_max_tris": 180, "static_tex": 32,
         },
         "viewmodel": {
-            "tex": 64, "skin_tex": 128, "weapon_tris": 280, "arms_tris": 360,
-            "max_tris": 640, "root_lod": 1, "idle_fps": 4.0, "idle_max": 16,
+            "tex": 64, "skin_tex": 128, "weapon_tris": 384, "arms_tris": 360,
+            "max_tris": 744, "root_lod": 1, "idle_fps": 4.0, "idle_max": 16,
             "fps": 10.0, "max": 24,
         },
         "npc": {
@@ -82,12 +82,12 @@ PRESETS = {
         "prop": {
             "tex": 128, "max_tris": 500, "root_lod": 1,
             "vehicle_max_tris": 600, "vehicle_root_lod": 1,
-            "viewmodel_max_tris": 640, "viewmodel_root_lod": 1,
+            "viewmodel_max_tris": 744, "viewmodel_root_lod": 1,
             "static_max_tris": 320, "static_tex": 64,
         },
         "viewmodel": {
-            "tex": 128, "skin_tex": 128, "weapon_tris": 280, "arms_tris": 360,
-            "max_tris": 640, "root_lod": 1, "idle_fps": 6.0, "idle_max": 24,
+            "tex": 128, "skin_tex": 128, "weapon_tris": 384, "arms_tris": 360,
+            "max_tris": 744, "root_lod": 1, "idle_fps": 6.0, "idle_max": 24,
             "fps": 15.0, "max": 36,
         },
         "npc": {

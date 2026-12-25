@@ -71,7 +71,10 @@ with a relaxed pass when open borders, smooth skin across many bones or small cl
 the triangle budget. The relaxed pass keeps the protected hand and finger floors and triangle
 orientation; it collapses bone seams inside one hand or between unprotected bones and binds the moved
 vertices to the surviving vertex's bone. If locked edges still leave it above the target, it drops the
-smallest leftover triangles that no protected floor needs. Weapon model lookup accepts TF2's
+smallest leftover triangles that no protected floor needs. First-person weapon bodies do not drop to a
+far-distance authored LOD that uses under two thirds of their budget when a more detailed LOD can be
+simplified instead; the low and balanced presets give the weapon 384 triangles (was 280) while the arms
+keep 360, for a 744-triangle low view-model cap. Weapon model lookup accepts TF2's
 `models/weapons/w_models/` path and the flat `models/weapons/` spelling. The UI pack skips a
 spawn icon whose model fails to load instead of aborting the whole `ui.pak` build.
 - **Tests:** `tools/tests/run_all.py` runs every converter test file. New tests cover strict source

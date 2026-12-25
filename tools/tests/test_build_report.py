@@ -57,7 +57,7 @@ def test_presets_and_module_tables():
           "legacy prop budgets")
     check(props.TIERS["ultra-low"]["max_tris"] < props.TIERS["low"]["max_tris"],
           "ultra-low prop budget is smaller")
-    check(vmbuild.TIERS["low"]["max_tris"] == 640 and vmbuild.TIERS["low"]["weapon_tris"] == 280
+    check(vmbuild.TIERS["low"]["max_tris"] == 744 and vmbuild.TIERS["low"]["weapon_tris"] == 384
           and vmbuild.TIERS["low"]["arms_tris"] == 360, "low view-model budgets preserved")
     check(vmbuild.TIERS["high"]["weapon_tris"] == 450 and vmbuild.TIERS["high"]["arms_tris"] == 350,
           "high view-model budgets preserved")

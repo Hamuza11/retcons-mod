@@ -10,7 +10,7 @@ TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 
-from bspconv import viewmodels, vmbuild  # noqa: E402
+from bspconv import models, viewmodels, vmbuild  # noqa: E402
 from bspconv.viewmodel.bones import ViewmodelError  # noqa: E402
 from studio_fixtures import (  # noqa: E402
     MemoryFS,
@@ -104,10 +104,11 @@ def test_role_budgets_and_merge_map():
     arms_path = arm_fixture(fs, "arms", arm_bones, arm_idx)
     w_bones, w_idx = arm_bone_table(include_fingers=False)
     weapon_path = weapon_fixture(fs, "weapon", w_bones, w_idx)
-    w, a = viewmodels.load_viewmodel_parts(fs, weapon_path, arms_path, 640)
+    w, a = viewmodels.load_viewmodel_parts(fs, weapon_path, arms_path, viewmodels.LOW_DETAIL_MAX_TRIS)
     check(w is not None and a is not None, "weapon and arms load")
-    check(w.tris <= 280 and a.tris <= 360, f"separate role budgets: w={w.tris} a={a.tris}")
-    check(w.tris + a.tris <= 640, "low tier cap")
+    check(w.tris <= viewmodels.LOW_WEAPON_TRIS and a.tris <= viewmodels.LOW_ARMS_TRIS,
+          f"separate role budgets: w={w.tris} a={a.tris}")
+    check(w.tris + a.tris <= viewmodels.LOW_DETAIL_MAX_TRIS, "low tier cap")
     used = {b for mesh in a.meshes for b in mesh.bones}
     check(all(a.bone_map[b] >= 0 for b in used), "every used arm vertex bone has a weapon match")
     # The weapon skeleton has no finger names, so finger bones inherit the matched hand ancestor.
@@ -118,7 +119,7 @@ def test_role_budgets_and_merge_map():
     # When the weapon skeleton has finger bones, the finger bone maps to its own name.
     w_bones2, w_idx2 = arm_bone_table(include_fingers=True)
     weapon2 = weapon_fixture(fs, "weapon_fingers", w_bones2, w_idx2, n0=2, resolutions=(2,))
-    w2, a2 = viewmodels.load_viewmodel_parts(fs, weapon2, arms_path, 640)
+    w2, a2 = viewmodels.load_viewmodel_parts(fs, weapon2, arms_path, viewmodels.LOW_DETAIL_MAX_TRIS)
     check(a2 is not None, "arms load with full finger skeleton")
     for side in ("l", "r"):
         fb = arm_idx[f"valvebiped.bip01_{side}_finger0"]
@@ -152,14 +153,14 @@ def test_pose_and_no_unposed_vertices():
     arms_path = arm_fixture(fs, "arms", arm_bones, arm_idx)
     w_bones, w_idx = arm_bone_table(include_fingers=False)
     weapon_path = weapon_fixture(fs, "weapon", w_bones, w_idx)
-    vm = viewmodels.load_viewmodel(fs, weapon_path, arms_path, 640)
+    vm = viewmodels.load_viewmodel(fs, weapon_path, arms_path, viewmodels.LOW_DETAIL_MAX_TRIS)
     check(vm is not None, "posed view model loads")
-    validate_model(vm, budget=640)
+    validate_model(vm, budget=viewmodels.LOW_DETAIL_MAX_TRIS)
     arm_meshes = [m for m in vm.meshes if getattr(m, "is_arms", False)]
     check(arm_meshes, "posed view model has arm meshes")
     check(vm.tris == sum(len(m.tris) for m in vm.meshes), "triangle total")
     # No arm vertex or triangle was dropped, and every output vertex is posed (finite, in bounds).
-    _w, arms = viewmodels.load_viewmodel_parts(fs, weapon_path, arms_path, 640)
+    _w, arms = viewmodels.load_viewmodel_parts(fs, weapon_path, arms_path, viewmodels.LOW_DETAIL_MAX_TRIS)
     check(sum(len(m.verts) for m in arm_meshes) == sum(len(m.verts) for m in arms.meshes),
           "all arm vertices are kept and posed")
     check(sum(len(m.tris) for m in arm_meshes) == sum(len(m.tris) for m in arms.meshes),
@@ -177,7 +178,7 @@ def test_missing_hand_or_bone_is_an_error():
     bad_w_idx = {b["name"]: i for i, b in enumerate(bad_w_bones)}
     arms_path = arm_fixture(fs, "arms", arm_bones, arm_idx)
     weapon_bad = weapon_fixture(fs, "weapon_no_lhand", bad_w_bones, bad_w_idx, n0=2, resolutions=(2,))
-    expect_view_error(lambda: viewmodels.load_viewmodel_parts(fs, weapon_bad, arms_path, 640),
+    expect_view_error(lambda: viewmodels.load_viewmodel_parts(fs, weapon_bad, arms_path, viewmodels.LOW_DETAIL_MAX_TRIS),
                       "missing left hand match", "left")
 
     # A used non-finger arm bone (forearm) needs an exact name match.
@@ -188,7 +189,7 @@ def test_missing_hand_or_bone_is_an_error():
     flat_w = flat_bones(keep)
     flat_idx = {b["name"]: i for i, b in enumerate(flat_w)}
     weapon_flat = weapon_fixture(fs, "weapon_no_forearm", flat_w, flat_idx, n0=2, resolutions=(2,))
-    expect_view_error(lambda: viewmodels.load_viewmodel_parts(fs, weapon_flat, arms_sleeve, 640),
+    expect_view_error(lambda: viewmodels.load_viewmodel_parts(fs, weapon_flat, arms_sleeve, viewmodels.LOW_DETAIL_MAX_TRIS),
                       "missing forearm match", "forearm")
 
     # Arms skeleton lacks a hand bone.
@@ -227,14 +228,14 @@ def test_invalid_bind_matrix_is_rejected():
     bad_arm_bones[arm_idx["valvebiped.bip01_l_hand"]]["pose_to_bone"] = [
         2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
     arms_bad = arm_fixture(fs, "arms_bad_bind", bad_arm_bones, arm_idx)
-    expect_view_error(lambda: viewmodels.load_viewmodel_parts(fs, weapon, arms_bad, 640),
+    expect_view_error(lambda: viewmodels.load_viewmodel_parts(fs, weapon, arms_bad, viewmodels.LOW_DETAIL_MAX_TRIS),
                       "bad arm bind matrix", "orthonormal")
     good_arms = arm_fixture(fs, "arms", arm_bones, arm_idx)
     bad_w_bones = [dict(b) for b in w_bones]
     bad_w_bones[0]["pose_to_bone"] = [
         1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
     weapon_bad = weapon_fixture(fs, "weapon_bad_bind", bad_w_bones, w_idx, n0=2, resolutions=(2,))
-    expect_view_error(lambda: viewmodels.load_viewmodel_parts(fs, weapon_bad, good_arms, 640),
+    expect_view_error(lambda: viewmodels.load_viewmodel_parts(fs, weapon_bad, good_arms, viewmodels.LOW_DETAIL_MAX_TRIS),
                       "bad weapon bind matrix", "orthonormal")
 
 
@@ -254,17 +255,74 @@ def test_smooth_skin_arms_reach_budget():
         validate_model(arms, budget=budget)
 
 
+def test_weapon_keeps_parts_instead_of_tiny_far_lod():
+    fs = MemoryFS()
+    meshes = [box_mesh("weapon/physcannon", (0.0, -0.12, 0.0, 0.9, 0.12, 0.25), 8, [8, 4, 1], bone=0),
+              # The gauge mesh exists only in the two detailed LODs, like a small part removed at LOD 2.
+              box_mesh("weapon/gauge", (0.25, -0.05, 0.25, 0.45, 0.05, 0.4), 4, [4, 2], bone=1)]
+    for k in range(4):
+        y = -0.14 + 0.12 * k
+        meshes.append(box_mesh("weapon/physcannon", (0.9, y - 0.02, 0.04 + 0.03 * k,
+                                                    1.25, y + 0.02, 0.10 + 0.03 * k),
+                               4, [4, 2, 1], bone=2 + k))
+    path = add_fixture(fs, "physcannon_lods", [part("weapon", meshes)], version=44)
+
+    # Plain model loading still accepts a far-distance LOD that fits the budget.
+    plain = models.load_model(fs, path, 384, root_lod=1, strict=True)
+    check(plain is not None and plain.lod == 2 and plain.tris == 60,
+          f"plain loading picks the small authored LOD: lod={getattr(plain, 'lod', None)} tris={getattr(plain, 'tris', None)}")
+    check("weapon/gauge" not in {mesh.material for mesh in plain.meshes},
+          "the far authored LOD has no gauge mesh")
+
+    for budget in (viewmodels.LOW_WEAPON_TRIS, 300):
+        w, _arms = viewmodels.load_viewmodel_parts(fs, path, "", viewmodels.LOW_DETAIL_MAX_TRIS,
+                                                  root_lod=viewmodels.LOW_DETAIL_ROOT_LOD,
+                                                  weapon_tris=budget, arms_tris=viewmodels.LOW_ARMS_TRIS)
+        check(w is not None and w.lod == 1, f"weapon uses the detailed LOD and simplifies: lod={getattr(w, 'lod', None)}")
+        check(w.tris <= budget, f"weapon fits budget {budget}: {w.tris}")
+        check("weapon/gauge" in {mesh.material for mesh in w.meshes},
+              "the gauge part survives simplification from the detailed LOD")
+        validate_model(w, budget=budget)
+
+    # An authored LOD that fills the budget is kept whole.
+    kept = models.load_model(fs, path, 450, root_lod=1, strict=True, prefer_detail=True)
+    check(kept is not None and kept.lod == 1 and kept.tris == 432,
+          "a fitting authored LOD near the budget is not simplified")
+
+    # When root_lod skips LOD 0 and every allowed LOD is far below the budget, the view-model
+    # path still uses the finer LOD and simplifies it to the budget.
+    fine = [box_mesh("weapon/physcannon", (0.0, -0.12, 0.0, 0.9, 0.12, 0.25), 8, [8, 2, 1], bone=0),
+            box_mesh("weapon/gauge", (0.25, -0.05, 0.25, 0.45, 0.05, 0.4), 4, [4, 1], bone=1)]
+    for k in range(4):
+        y = -0.14 + 0.12 * k
+        fine.append(box_mesh("weapon/physcannon", (0.9, y - 0.02, 0.04 + 0.03 * k,
+                                                    1.25, y + 0.02, 0.10 + 0.03 * k),
+                             4, [4, 1], bone=2 + k))
+    fine_path = add_fixture(fs, "physcannon_lods_fine", [part("weapon", fine)], version=44)
+    plain_fine = models.load_model(fs, fine_path, 384, root_lod=1, strict=True)
+    check(plain_fine is not None and plain_fine.lod == 1 and plain_fine.tris == 108,
+          "plain loading starts at root_lod 1")
+    w_fine, _arms = viewmodels.load_viewmodel_parts(
+        fs, fine_path, "", viewmodels.LOW_DETAIL_MAX_TRIS, root_lod=viewmodels.LOW_DETAIL_ROOT_LOD,
+        weapon_tris=viewmodels.LOW_WEAPON_TRIS, arms_tris=viewmodels.LOW_ARMS_TRIS)
+    check(w_fine is not None and w_fine.lod == 0 and w_fine.tris <= viewmodels.LOW_WEAPON_TRIS,
+          f"view-model weapon uses the finer LOD: lod={getattr(w_fine, 'lod', None)} tris={getattr(w_fine, 'tris', None)}")
+    check("weapon/gauge" in {mesh.material for mesh in w_fine.meshes},
+          "the gauge part survives from the finer LOD")
+    validate_model(w_fine, budget=viewmodels.LOW_WEAPON_TRIS)
+
+
 def test_texture_roles():
     for name in ("low", "high"):
         tier = vmbuild.TIERS[name]
         check(tier["skin_tex"] > tier["tex"], f"{name} skin texture is larger than the weapon texture")
         check(tier["max_tris"] == tier["weapon_tris"] + tier["arms_tris"],
               f"{name} cap is the sum of its separate role budgets")
-    check(vmbuild.TIERS["low"]["weapon_tris"] == viewmodels.LOW_WEAPON_TRIS == 280,
+    check(vmbuild.TIERS["low"]["weapon_tris"] == viewmodels.LOW_WEAPON_TRIS == 384,
           "low weapon budget")
     check(vmbuild.TIERS["low"]["arms_tris"] == viewmodels.LOW_ARMS_TRIS == 360,
           "low arms budget")
-    check(vmbuild.TIERS["low"]["max_tris"] == viewmodels.LOW_DETAIL_MAX_TRIS == 640,
+    check(vmbuild.TIERS["low"]["max_tris"] == viewmodels.LOW_DETAIL_MAX_TRIS == 744,
           "low cap raised above the old 480 shared cap")
     check(vmbuild.TIERS["high"]["weapon_tris"] == 450 and vmbuild.TIERS["high"]["arms_tris"] == 350,
           "high role budgets")
@@ -279,6 +337,7 @@ def main():
         test_missing_hand_or_bone_is_an_error,
         test_invalid_bind_matrix_is_rejected,
         test_smooth_skin_arms_reach_budget,
+        test_weapon_keeps_parts_instead_of_tiny_far_lod,
         test_texture_roles,
     ]
     for test in tests:
