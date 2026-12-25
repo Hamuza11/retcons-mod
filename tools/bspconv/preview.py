@@ -514,7 +514,7 @@ def _tier_setup(tier):
     except ValueError:
         raise ValueError(f"unknown preview tier {tier!r} (use ultra-low, low, balanced or high)") from None
     row = PRESETS[key]["viewmodel"]
-    return row["max_tris"], row["root_lod"], row["arms_tris"]
+    return row["max_tris"], row["root_lod"], row["weapon_tris"], row["arms_tris"]
 
 
 def preview_viewmodel(fs, weapon_path, arms_path, out_path, tier="low", skin=0, size=256, log=print):
@@ -524,10 +524,11 @@ def preview_viewmodel(fs, weapon_path, arms_path, out_path, tier="low", skin=0, 
     or "" previews a standalone weapon. Returns a metadata dictionary (also useful in build
     reports): path, labels, missing, present, triangles, LODs, hand profile and frame sizes.
     """
-    total_budget, root_lod, arms_budget = _tier_setup(tier)
+    total_budget, root_lod, weapon_budget, arms_budget = _tier_setup(tier)
     arms_path = arms_path or ""
     weapon, arms = load_viewmodel_parts(fs, weapon_path, arms_path, total_budget, skin=skin,
-                                        root_lod=root_lod)
+                                        root_lod=root_lod, weapon_tris=weapon_budget,
+                                        arms_tris=arms_budget)
     arms_only = None
     if weapon is None:
         if not arms_path:
@@ -640,6 +641,8 @@ def main(argv=None):
     p.add_argument("--no-arms", action="store_true", help="preview the weapon without arms")
     p.add_argument("-o", "--out", default="viewmodel_preview.png", help="output PNG path")
     p.add_argument("--tier", choices=["ultra-low", "low", "balanced", "high"], default="low")
+    p.add_argument("--preset", choices=["ultra-low", "low", "balanced", "high"], default=None,
+                   help="quality preset (overrides --tier)")
     p.add_argument("--skin", type=int, default=0, help="skin family (default 0)")
     p.add_argument("--size", type=int, default=256, help="tile size in pixels (default 256)")
     p.add_argument("--gmod", default=None, help="GarrysMod install folder (default: auto-detect)")
@@ -647,7 +650,7 @@ def main(argv=None):
     try:
         fs = _fs_from_steam(args.gmod)
         meta = preview_viewmodel(fs, args.model, "" if args.no_arms else args.arms,
-                                 args.out, tier=args.tier, skin=args.skin, size=args.size)
+                                 args.out, tier=args.preset or args.tier, skin=args.skin, size=args.size)
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -56,11 +56,14 @@ def _ek(a, b):
     return (a, b) if a < b else (b, a)
 
 
-def simplify_model(meshes, target, protected_groups=None):
+def simplify_model(meshes, target, protected_groups=None, relaxed=False):
     """Simplifies a list of CanonicalMesh objects in place to at most target triangles.
 
     protected_groups: [(set of bone indices, floor triangles), ...]. Components whose
     bones all belong to the set keep at least the floor before other parts get budget.
+    relaxed: fallback mode for real meshes with open borders or many small closed parts.
+    It keeps rigid bone seams, orientation and valid triangles, but drops the border,
+    non-manifold and link-condition locks that otherwise stop a model above its budget.
     Returns a SimplifyReport with one entry per connected part.
     """
     if not isinstance(meshes, list):
@@ -382,12 +385,15 @@ def simplify_model(meshes, target, protected_groups=None):
 
     def edge_locked(u, v):
         recs = edge_alive_tids(u, v)
-        if len(recs) != 2:
-            return True  # border or non-manifold edge
-        if edge_orient(recs[0], u, v) == edge_orient(recs[1], u, v):
-            return True  # two triangles on the same side of the edge
-        if u in border_nodes or v in border_nodes:
-            return True  # keep open borders fixed
+        if not recs:
+            return True
+        if not relaxed:
+            if len(recs) != 2:
+                return True  # border or non-manifold edge
+            if edge_orient(recs[0], u, v) == edge_orient(recs[1], u, v):
+                return True  # two triangles on the same side of the edge
+            if u in border_nodes or v in border_nodes:
+                return True  # keep open borders fixed
         bu, bv = node_bone[u], node_bone[v]
         if bu is None or bv is None or bu != bv:
             return True  # rigid bone border
@@ -486,15 +492,16 @@ def simplify_model(meshes, target, protected_groups=None):
         if edge_locked(u, v):
             continue
         killed = [tid for tid in node_tris[u] if alive_tri[tid] and v in tri_ps_now(tid)]
-        if len(killed) != 2:
+        if not killed or (not relaxed and len(killed) != 2):
             continue
         comp = comp_of_tri[killed[0]]
         if live_comp[comp] - len(killed) < comp_budget[comp]:
             continue
-        if not (node_manifold(u) and node_manifold(v)):
-            continue
-        if not link_condition_ok(u, v):
-            continue
+        if not relaxed:
+            if not (node_manifold(u) and node_manifold(v)):
+                continue
+            if not link_condition_ok(u, v):
+                continue
         cost_now, pos = edge_plan(u, v)
         if abs(cost - cost_now) > 1e-6 * max(1.0, abs(cost)):
             continue  # stale heap entry: quadrics changed

@@ -7,13 +7,12 @@ import os
 import struct
 
 from .cache import model_source_info
-from .config import prop_tiers
+from .config import PRESETS, normalize_preset, prop_tiers
 from . import pspimage
 from .materials import MaterialLoader
 from .texture.importance import choose_texture_size, role_for_material
 from .models import load_model, pose_in_sequence
-from .viewmodels import (LOW_DETAIL_MAX_TRIS, LOW_DETAIL_ROOT_LOD, load_arms_only,
-                         load_viewmodel, viewmodel_arms_budget)
+from .viewmodels import load_arms_only, load_viewmodel, viewmodel_arms_budget
 from .phy import align_to_mesh, hull_planes, read_convex_pieces, simplify
 from .pakpack import size_change
 from .pmap import BATCH_ALPHATEST, BATCH_TRANSLUCENT, PmapWriter
@@ -147,6 +146,7 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
     own_report = report is None
     if own_report:
         report = BuildReport("props", preset=tier_name, output=out_path, command="props")
+    vm_preset = PRESETS[normalize_preset(tier_name)]["viewmodel"]
     mats = MaterialLoader(fs, log=log)
     index = {}
 
@@ -199,12 +199,14 @@ def build_pack(prop_list, gmod_root, out_path, tier_name, log=print, fs=None, ma
         vm_low = (vm and vm.get("vm") and not vm.get("vmhands") and max_tris is None)
         try:
             if vm and vm.get("vmhands"):
-                vm_tris = tier.get("viewmodel_max_tris", LOW_DETAIL_MAX_TRIS) if max_tris is None else tier["max_tris"]
-                m = load_arms_only(fs, mdl_path, VM_ARMS, viewmodel_arms_budget(vm_tris))
+                if max_tris is None:
+                    arms_tris = vm_preset["arms_tris"]
+                else:
+                    arms_tris = viewmodel_arms_budget(tier["max_tris"])
+                m = load_arms_only(fs, mdl_path, VM_ARMS, arms_tris)
             elif vm_low:
-                vm_tris = tier.get("viewmodel_max_tris", LOW_DETAIL_MAX_TRIS)
-                vm_root = tier.get("viewmodel_root_lod", LOW_DETAIL_ROOT_LOD)
-                m = load_viewmodel(fs, mdl_path, VM_ARMS, vm_tris, skin, root_lod=vm_root)
+                m = load_viewmodel(fs, mdl_path, VM_ARMS, vm_preset["max_tris"], skin,
+                                   arms_tris=vm_preset["arms_tris"], root_lod=vm_preset["root_lod"])
             elif vehicle:
                 m = load_model(fs, mdl_path, tier.get("vehicle_max_tris", LOW_VEHICLE_MAX_TRIS), skin,
                                root_lod=tier.get("vehicle_root_lod", LOW_VEHICLE_ROOT_LOD))

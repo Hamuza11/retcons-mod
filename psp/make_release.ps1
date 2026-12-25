@@ -43,7 +43,7 @@ function Wanted($file) {
 }
 
 # Your own saves and test files stay out: a fresh install starts with default settings, no achievements, no
-# saved builds (data\saves) and no servers added
+# saved builds (data\saves), no servers added, and no PC-side build manifests or cache files
 $skip = @("npcs.ps2.pnpc", "settings.cfg", "achievements.cfg", "autoload.txt", "servers.cfg", "update.log", "achievements.tmp")
 function Link($src, $dst) {
     New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
@@ -52,7 +52,7 @@ function Link($src, $dst) {
 Link (Join-Path $psp "EBOOT.PBP") (Join-Path $out "EBOOT.PBP")
 Link (Join-Path $psp "CONTROLS.txt") (Join-Path $out "CONTROLS.txt")
 $data = Join-Path $psp "data"
-Get-ChildItem $data -Recurse -File | Where-Object { $skip -notcontains $_.Name -and $_.DirectoryName -notlike "*\data\saves*" -and (Wanted $_) } | ForEach-Object {
+Get-ChildItem $data -Recurse -File | Where-Object { $skip -notcontains $_.Name -and $_.Name -notlike "*.manifest.json" -and $_.Name -ne ".bspconv-cache.json" -and $_.DirectoryName -notlike "*\data\saves*" -and (Wanted $_) } | ForEach-Object {
     Link $_.FullName (Join-Path $out ("data" + $_.FullName.Substring($data.Length)))
 }
 Set-Content $stamp $started.ToString("o", [Globalization.CultureInfo]::InvariantCulture)

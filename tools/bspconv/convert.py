@@ -557,6 +557,6 @@ def convert_map(bsp_path, gmod_root, out_path, tier_name, log=print, content_dir
         report.write()
         report.log_summary(log)
     if cache is not None:
-        outputs = [out_path, manifest_path(out_path)] + ([pack_path] if os.path.isfile(pack_path) else [])
+        outputs = [out_path, manifest_path(out_path), pack_path, manifest_path(pack_path)]
         cache.record(cache_key, fingerprint, outputs, raw_size=w.raw_size)
     return w.raw_size

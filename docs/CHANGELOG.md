@@ -52,16 +52,24 @@ one canonical mesh pipeline with a topology-safe simplifier and per-role budgets
 resizing, mipmaps and palette work with material/error reporting; a split map builder with BSP validation
 and a PVS equality check before writing; and a separate first-person hand path. All PSP pack formats and
 PMAP v7 stay the same, and old public command names and `--tier` behavior still work.
-- **Presets:** `convert`, `props`, `npcs`, `sounds` and `vmodels` accept
-`--preset ultra-low|low|balanced|high`. `ultra-low` writes `.low` files, `balanced` writes full-detail
-files, and old `high`/`low` values are unchanged.
+- **Presets:** `convert`, `props`, `npcs`, `sounds`, `vmodels` and `workshop` accept
+`--preset ultra-low|low|balanced|high`; `preview` accepts `--preset` too. `ultra-low` writes `.low` files,
+`balanced` writes full-detail files, and old `high`/`low` values are unchanged. Previews and the prop pack's
+idle view models use the same per-role weapon and arms budgets as the animated view-model pack.
 - **Reports and cache:** each build prints original size, converted size, savings and skipped assets, and
 writes an atomic `<output>.manifest.json`. Map, prop, NPC, view-model and sound builds keep
-`.bspconv-cache.json` to skip builds whose inputs and outputs (including the manifest) are unchanged;
-extra-prop, UI and Workshop builds always run. Outputs are replaced atomically, and PMAP sections are
-validated before compression.
+`.bspconv-cache.json` to skip builds whose inputs and outputs (including manifests) are unchanged; the
+fingerprint includes the converter's own code and recorded output paths are absolute. Extra-prop, UI and
+Workshop builds always run, and Workshop logs include each map's manifest summary. Manifests and the cache
+stay out of fitted data folders, storage totals and release copies. Outputs are replaced atomically, and
+PMAP sections are validated before compression.
 - **Preview:** `tools/bspconv.sh preview <model.mdl> --arms <arms.mdl> -o sheet.png` renders idle, draw,
 fire and reload poses into a contact sheet with placeholder tiles for missing actions.
+- **Real-model fixes:** real Source models with zero-area triangles, duplicate triangles or zero
+corner normals are cleaned or repaired instead of rejecting the whole LOD. Arm simplification retries
+with a relaxed pass (still keeping rigid bone seams and protected hand floors) when open borders or
+small closed parts stall above the triangle budget. Weapon model lookup accepts TF2's
+`models/weapons/w_models/` path and the flat `models/weapons/` spelling.
 - **Tests:** `tools/tests/run_all.py` runs every converter test file. New tests cover strict source
 formats, the preview, the map split/validation/PVS checks, presets, manifests, cache and atomic writes.
 - **Not verified in this repository:** real Source/GMod assets and PSP/PPSSPP runtime checks. Test

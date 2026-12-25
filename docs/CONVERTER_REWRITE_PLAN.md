@@ -49,9 +49,12 @@ VTF content hash, and records every missing/bad material and texture with its re
 - `config.py`, `report.py`, `cache.py`: presets `ultra-low`, `low`, `balanced`, `high`; atomic
   JSON manifest schema 1 (`<output>.manifest.json`) with per-asset sizes, hashes, LODs, warnings,
   skips and validated summary totals; whole-build content-hash cache (`.bspconv-cache.json`) that
-  skips only when inputs and recorded outputs still match. `PmapWriter` validates sections before
-  compression. `convert`, `props`, `npcs`, `vmodels`, `sounds`, `extras`, `ui`, `workshop` and
-  `packdata` use the report/cache and atomic writers where they produce outputs.
+  skips only when inputs and recorded outputs still match, keyed by converter source and absolute
+  output paths. `PmapWriter` validates sections before compression. `convert`, `props`, `npcs`,
+  `vmodels`, `sounds`, `extras`, `ui`, `workshop` and `packdata` use the report/cache and atomic
+  writers where they produce outputs. Preview and the prop pack's idle view models use the same
+  per-role weapon and arms budgets as the animated view-model pack; `workshop` accepts `--preset`,
+  and `fitdata`, `storage` and the release scripts ignore PC-side manifests and cache files.
 - Tests: `tools/tests/run_all.py` runs every test file. New coverage is in
   `test_source_formats.py`, `test_preview.py`, `test_map_pipeline.py`, `test_build_report.py` and
   `test_texture_pipeline.py`, along with the earlier reader, mesh and view-model tests.

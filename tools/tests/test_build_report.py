@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 
-from bspconv import cache as cache_mod, config, convert, npcbuild, props, report, vmbuild  # noqa: E402
+from bspconv import cache as cache_mod, config, convert, npcbuild, preview, props, report, vmbuild, workshop  # noqa: E402
 from bspconv.pmap import PmapWriter  # noqa: E402
 
 
@@ -77,6 +77,15 @@ def test_presets_and_module_tables():
             check(key in row, f"{name} has {key} settings")
         check(row["viewmodel"]["skin_tex"] >= row["viewmodel"]["tex"],
               f"{name} gives skin textures at least as much space as weapon textures")
+        vm_row = row["viewmodel"]
+        check(vm_row["weapon_tris"] + vm_row["arms_tris"] == vm_row["max_tris"],
+              f"{name} view-model role budgets add up")
+        check(preview._tier_setup(name) ==
+              (vm_row["max_tris"], vm_row["root_lod"], vm_row["weapon_tris"], vm_row["arms_tris"]),
+              f"preview uses {name} view-model budgets")
+    check(workshop.output_plan("ultra-low") == [("ultra-low", ".low")], "workshop accepts one preset")
+    check(workshop.output_plan("balanced") == [("balanced", "")], "workshop balanced writes full detail")
+    check(workshop.output_plan() == [("high", ""), ("low", ".low")], "workshop default builds both tiers")
 
 
 def test_manifest_and_report():
@@ -221,6 +230,17 @@ def test_build_cache_roundtrip():
     check(digest2 != digest and size2 == size, "content change changes model hash")
     check(cache_mod.model_source_info(fs, "missing.mdl") == (None, 0), "missing model has no source info")
 
+    # The converter's own source is part of the fingerprint, and outputs are stored by absolute path.
+    check(len(cache_mod.converter_code_fingerprint()) == 64, "converter code fingerprint is sha256")
+    rel = os.path.relpath(os.path.join(tmp, "relative.bin"), os.getcwd())
+    report.atomic_write(rel, b"relative-output")
+    c4 = cache_mod.BuildCache(os.path.join(tmp, "relative-cache.json"))
+    fp4 = c4.fingerprint(["relative"])
+    c4.record("relative", fp4, [rel])
+    check(list(c4.entries["relative"]["outputs"]) == [os.path.abspath(rel)],
+          "cache records absolute output paths")
+    check(c4.should_skip("relative", fp4) is not None, "relative output path is still a cache hit")
+
 
 def test_preview_cli_parser():
     # The preview command is wired with the shared preset choices; parse only (no gmod needed).
@@ -232,6 +252,11 @@ def test_preview_cli_parser():
         raise AssertionError("bad preset should fail argparse")
     except SystemExit as exc:
         check(exc.code != 0, "argparse rejects unknown preview tier")
+    try:
+        cli.main(["preview", "models/x.mdl", "--preset", "ultra", "--gmod", "/nonexistent"])
+        raise AssertionError("bad preset should fail argparse")
+    except SystemExit as exc:
+        check(exc.code != 0, "argparse rejects unknown preview preset")
 
 
 def main():

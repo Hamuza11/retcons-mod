@@ -109,6 +109,22 @@ def _qem_decimate(m, target, protected_groups=None):
 
     meshes = from_studio_model(m)
     report = simplify_model(meshes, target, protected_groups=protected_groups)
+    if report.final_tris > target:
+        # Real first-person rigs can have open shells or many small closed parts that the
+        # topology-locked pass cannot shrink to the budget. Retry from the clean source
+        # with the relaxed pass; it still keeps rigid bone seams and rejects bad triangles.
+        # Give protected hand groups a margin from the spare budget so rebuild cleanup
+        # cannot drop a hand below its real floor.
+        relaxed_groups = protected_groups
+        if protected_groups:
+            floors = [max(0, int(floor)) for _bones, floor in protected_groups]
+            spare = target - sum(floors)
+            boost = spare // (2 * len(protected_groups)) if spare > 0 and protected_groups else 0
+            if boost > 0:
+                relaxed_groups = [(bones, floor + boost)
+                                  for (bones, floor) in protected_groups]
+        meshes = from_studio_model(m)
+        report = simplify_model(meshes, target, protected_groups=relaxed_groups, relaxed=True)
     out = to_studio_model(meshes, m.name)
     m.meshes = out.meshes
     m.tris = out.tris

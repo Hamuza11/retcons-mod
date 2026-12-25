@@ -352,12 +352,18 @@ def test_packdata(tmp):
     expect_error(lambda: fitdata.fit_data(empty_dir, os.path.join(tmp, "fit_empty"), 1024 * 1024,
                                           log=lambda _m: None), "no game data", "fitdata refuses folder without game data")
 
-    # Incompressible whole file stays raw and counts as 0% saved.
+    # Incompressible whole file stays raw and counts as 0% saved; build metadata is not counted.
     noise_dir = os.path.join(tmp, "noise")
     os.makedirs(noise_dir)
     noise = random_bytes(2048)
     with open(os.path.join(noise_dir, "props.ppak"), "wb") as f:
         f.write(noise)
+    for meta in (".bspconv-cache.json", "props.ppak.manifest.json"):
+        with open(os.path.join(noise_dir, meta), "w", newline="\n") as f:
+            f.write('{"note": "' + "x" * 3000 + '"}\n')
+    meta_report = packdata.storage_report(noise_dir, log=lambda _m: None)
+    check(meta_report["files"] == 1 and meta_report["stored"] == len(noise),
+          "storage report ignores build manifests and cache")
     res = packdata.compact_data(noise_dir, log=lambda _m: None)
     check(res["changed"] == 0 and res["before"] == res["after"], "incompressible whole file untouched")
     with open(os.path.join(noise_dir, "props.ppak"), "rb") as f:
@@ -445,6 +451,10 @@ def make_fit_fixture(folder):
         f.write("gm_construct 0 0 0 0\n")
     with open(os.path.join(folder, "maps", "workshop.txt"), "w", newline="\n") as f:
         f.write("gm_construct\n")
+    for rel in ("props.low.ppak.manifest.json", ".bspconv-cache.json",
+                "maps/gm_construct.low.pmap.manifest.json", "maps/.bspconv-cache.json"):
+        with open(os.path.join(folder, *rel.split("/")), "w", newline="\n") as f:
+            f.write('{"note": "' + "x" * 2500 + '"}\n')
     os.makedirs(os.path.join(folder, "saves"), exist_ok=True)
     with open(os.path.join(folder, "saves", "old.sav"), "wb") as f:
         f.write(b"not part of the fitted folder")
@@ -477,8 +487,12 @@ def test_fitdata(tmp):
     for gone in ("props.ppak", "npcs.pnpc", "sounds.psnd", "vmodels.pvmd", "npcs.ps2.pnpc",
                  "props_x.low.ppak", "props_x.idx", "props_x.icons",
                  "maps/gm_construct.pmap", "maps/gm_construct.ppak", "maps/de_dust2.pmap",
-                 "saves/old.sav"):
+                 "saves/old.sav", "props.low.ppak.manifest.json", ".bspconv-cache.json",
+                 "maps/gm_construct.low.pmap.manifest.json", "maps/.bspconv-cache.json"):
         check(gone not in out_files, f"fitdata leaves out {gone}")
+    support_rels = ("lua/gamemodes/test.lua", "autoload.txt", "maps/workshop.txt")
+    check(res["support_bytes"] == sum(len(snap_src[r]) for r in support_rels),
+          "fitdata support size ignores build metadata")
     for kept in ("ui.pak", "props.low.ppak", "npcs.low.pnpc", "sounds.low.psnd", "vmodels.low.pvmd",
                  "lua/gamemodes/test.lua", "autoload.txt", "maps/workshop.txt", "maps/gm_construct.low.pmap",
                  "maps/gm_construct.low.ppak", "maps/gm_construct.pnav", "maps/gm_flatgrass.low.pmap",

@@ -2,9 +2,10 @@
 
 Uses the strict readers in bspconv.source. Every LOD of every selected model is built
 as canonical meshes and validated before it can be chosen: table lengths, vertex ranges,
-finite values, index bounds, zero-area or duplicate triangles and normal validity.
-A broken LOD is rejected as a whole; the loader falls back to another valid LOD (LOD 0
-is always checked first) and finally to topology-safe simplification.
+finite values and index bounds. Recoverable real-model defects (zero-area or duplicate
+triangles and zero corner normals) are cleaned or repaired before validation. A broken
+LOD is rejected as a whole; the loader falls back to another valid LOD (LOD 0 is always
+checked first) and finally to topology-safe simplification.
 """
 
 import math
@@ -12,8 +13,8 @@ import re
 
 from ..source.studio import SourceFormatError, read_mdl, read_vtx, read_vvd
 from .adapt import to_studio_model
-from .mesh import (CanonicalMesh, Corner, MeshValidationError, normalize_weights, validate_mesh,
-                   validate_model_meshes)
+from .mesh import (CanonicalMesh, Corner, MeshValidationError, normalize_weights, sanitize_mesh,
+                   validate_mesh, validate_model_meshes)
 from .simplify import simplify_model
 from .topology import HalfEdgeTopology
 
@@ -189,12 +190,20 @@ def _lod_canonical(fs, mdl, vvd, vtx, selected, lod, skin, mdl_path):
                     cmesh.triangles.append(tuple(cids))
             except (SourceFormatError, MeshValidationError) as exc:
                 return None, 0, str(exc)
+            try:
+                dropped = sanitize_mesh(cmesh)
+            except MeshValidationError as exc:
+                return None, 0, f"{mdl_path}: LOD {lod} mesh {layout_key}: {exc}"
+            if not cmesh.triangles:
+                continue
+            if dropped:
+                cmesh.meta["dropped_triangles"] = dropped
             if mesh_def.material_type == 1 and 0 <= mesh_def.material_param < len(model.eyes):
                 try:
                     _project_eyeball(mdl, model.eyes[mesh_def.material_param], cmesh)
                 except (ValueError, IndexError, TypeError):
                     pass
-            cmesh.meta = {"mdl_ofs": mesh_def.offset, "key": (bp_i, k)}
+            cmesh.meta.update({"mdl_ofs": mesh_def.offset, "key": (bp_i, k)})
             try:
                 validate_mesh(cmesh)
             except MeshValidationError as exc:
@@ -202,6 +211,8 @@ def _lod_canonical(fs, mdl, vvd, vtx, selected, lod, skin, mdl_path):
             cmesh.bone_groups = HalfEdgeTopology(cmesh).bone_groups()
             meshes.append(cmesh)
 
+    if not meshes:
+        return None, 0, f"{mdl_path}: LOD {lod}: no usable triangles after removing bad triangles"
     seen = set()
     unique = []
     for cmesh in meshes:

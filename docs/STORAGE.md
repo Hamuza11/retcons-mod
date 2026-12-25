@@ -205,15 +205,17 @@ fixed switch.
 The converter now writes outputs through one pipeline for maps, props, extras, NPCs, view models,
 sounds and UI packs. Existing PSP formats and public command names are unchanged.
 
-- **Presets:** `convert`, `props`, `npcs`, `sounds` and `vmodels` take
-  `--preset ultra-low|low|balanced|high`. `ultra-low` writes `.low` files, `low` keeps the old
-  low-detail values, `balanced` writes full-detail files, and `high` keeps the old full-detail
-  values. Legacy `--tier high|low|both` still works.
+- **Presets:** `convert`, `props`, `npcs`, `sounds`, `vmodels` and `workshop` take
+  `--preset ultra-low|low|balanced|high` (`preview` accepts it too). `ultra-low` writes `.low` files,
+  `low` keeps the old low-detail values, `balanced` writes full-detail files, and `high` keeps the old
+  full-detail values. Legacy `--tier high|low|both` still works.
 - **Manifests:** each build writes `<output>.manifest.json` (schema version 1) atomically beside its
   output. It lists source path, converter version, preset, hash, original and converted bytes, LOD,
   triangles, warnings and skipped assets. The printed summary reports total original size, converted
   size, savings and skipped count; skipped source bytes are listed separately and are not counted in
-  the converted totals.
+  the converted totals. Manifests and `.bspconv-cache.json` are PC-side build files: `fitdata`,
+  `storage`, `make_release.sh` and `make_release.ps1` leave them out of fitted folders, size totals
+  and release folders.
 - **Cache:** `convert`, `props`, `npcs`, `sounds` and `vmodels` keep `.bspconv-cache.json` in the
   output folder. A build is skipped only when the input fingerprint matches and every recorded
   output, including the manifest, still has the same size and hash. A failed build never records an

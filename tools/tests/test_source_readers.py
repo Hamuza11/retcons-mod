@@ -4,6 +4,7 @@
 import os
 import struct
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
@@ -269,6 +270,27 @@ def test_strict_lod_fallback():
     check(m is not None and m.lod == 0 and m.tris > 0, "valid LOD 0 used when LOD 1 is corrupt")
 
 
+def test_gamefs_weapon_path_alias():
+    from bspconv.vpk import GameFS
+
+    with tempfile.TemporaryDirectory() as root:
+        folder = os.path.join(root, "garrysmod", "models", "weapons", "w_models")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "w_syringegun.mdl"), "wb") as f:
+            f.write(b"tf2 weapon")
+        fs = GameFS(root)
+        check(fs.read("models/weapons/w_models/w_syringegun.mdl") == b"tf2 weapon",
+              "TF2 w_models path is read")
+        check(fs.read("models/weapons/w_syringegun.mdl") == b"tf2 weapon",
+              "flat weapons path falls back to w_models")
+
+        flat = os.path.join(root, "garrysmod", "models", "weapons")
+        with open(os.path.join(flat, "w_physcannon.mdl"), "wb") as f:
+            f.write(b"hl2 weapon")
+        check(fs.read("models/weapons/w_models/w_physcannon.mdl") == b"hl2 weapon",
+              "w_models path falls back to the flat weapons folder")
+
+
 def main():
     tests = [
         test_mdl_versions,
@@ -279,6 +301,7 @@ def main():
         test_vtx_errors,
         test_bad_strip_lod_is_rejected_alone,
         test_strict_lod_fallback,
+        test_gamefs_weapon_path_alias,
     ]
     for test in tests:
         test()

@@ -16,6 +16,7 @@ from .config import CONVERTER_VERSION
 
 MANIFEST_VERSION = 1
 MANIFEST_SUFFIX = ".manifest.json"
+CACHE_FILENAME = ".bspconv-cache.json"
 
 
 def sha256_bytes(data):
@@ -85,6 +86,12 @@ def atomic_write_text(path, text, encoding="utf-8", newline="\n"):
 def manifest_path(output_path):
     """The manifest file written beside an output file."""
     return output_path + MANIFEST_SUFFIX
+
+
+def is_build_metadata(path):
+    """True for PC-side build manifests and cache files, which are not PSP game data."""
+    name = os.path.basename(str(path))
+    return name == CACHE_FILENAME or name.endswith(MANIFEST_SUFFIX)
 
 
 def _warnings_list(warnings):

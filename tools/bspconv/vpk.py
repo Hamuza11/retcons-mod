@@ -61,19 +61,29 @@ class GameFS:
 
     def read(self, path):
         key = _norm(path)
-        if self.pak is not None:
-            real = self._pak_names.get(key)
-            if real is not None:
-                return self.pak.read(real)
-        for root in self.loose_roots:
-            p = os.path.join(root, *key.split("/"))
-            if os.path.isfile(p):
-                with open(p, "rb") as f:
-                    return f.read()
-        for v in self.vpks:
-            d = v.read(key)
-            if d is not None:
-                return d
+        keys = [key]
+        # TF2 keeps its weapon models under models/weapons/w_models, while some lists and
+        # other games use models/weapons directly. Try both spellings before giving up.
+        if key.startswith("models/weapons/w_models/"):
+            keys.append("models/weapons/" + key[len("models/weapons/w_models/"):])
+        elif key.startswith("models/weapons/"):
+            rest = key[len("models/weapons/"):]
+            if rest and "/" not in rest:
+                keys.append("models/weapons/w_models/" + rest)
+        for key in keys:
+            if self.pak is not None:
+                real = self._pak_names.get(key)
+                if real is not None:
+                    return self.pak.read(real)
+            for root in self.loose_roots:
+                p = os.path.join(root, *key.split("/"))
+                if os.path.isfile(p):
+                    with open(p, "rb") as f:
+                        return f.read()
+            for v in self.vpks:
+                d = v.read(key)
+                if d is not None:
+                    return d
         return None
 
 

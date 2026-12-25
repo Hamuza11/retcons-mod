@@ -199,6 +199,92 @@ def validate_mesh(mesh, expect_material=None):
     }
 
 
+def sanitize_mesh(mesh):
+    """Removes unusable triangles and repairs zero-length normals in place.
+
+    Real Source models can contain repeated-position triangles, duplicate triangles or
+    zero-area slivers, and some corners store a zero normal. These defects do not make the
+    model unusable: bad triangles are dropped, zero normals are replaced with the face
+    normal, and the remaining corners and positions are compacted. Bad indices,
+    non-finite data and invalid weights still raise MeshValidationError.
+    Returns the number of dropped triangles.
+    """
+    positions = mesh.positions
+    corners = mesh.corners
+    triangles = mesh.triangles
+    clean_positions = []
+    for i, pos in enumerate(positions):
+        clean_positions.append(_finite_tuple(pos, 3, f"position {i}"))
+    for i, corner in enumerate(corners):
+        if not isinstance(corner.position, int) or isinstance(corner.position, bool):
+            raise MeshValidationError(f"corner {i} has a non-integer position index")
+        if not 0 <= corner.position < len(clean_positions):
+            raise MeshValidationError(
+                f"corner {i} position {corner.position} is outside the {len(clean_positions)} positions")
+        normal = _finite_tuple(corner.normal, 3, f"corner {i} normal")
+        _finite_tuple(corner.uv, 2, f"corner {i} UV")
+        if corner.color is not None:
+            if not isinstance(corner.color, (tuple, list)) or len(corner.color) not in (3, 4):
+                raise MeshValidationError(f"corner {i} colour must have 3 or 4 numbers")
+            _finite_tuple(corner.color, len(corner.color), f"corner {i} colour")
+        corner.normal = normal
+
+    kept = []
+    seen = set()
+    for ti, tri in enumerate(triangles):
+        if not isinstance(tri, (tuple, list)) or len(tri) != 3:
+            raise MeshValidationError(f"triangle {ti} does not have three corner indices")
+        ids = []
+        for ci in tri:
+            if not isinstance(ci, int) or isinstance(ci, bool):
+                raise MeshValidationError(f"triangle {ti} has a non-integer corner index")
+            if not 0 <= ci < len(corners):
+                raise MeshValidationError(
+                    f"triangle {ti} corner {ci} is outside the {len(corners)} corners")
+            ids.append(ci)
+        if len(set(ids)) != 3:
+            continue
+        pos_ids = [corners[ci].position for ci in ids]
+        if len(set(pos_ids)) != 3:
+            continue
+        key = tuple(sorted(pos_ids))
+        if key in seen:
+            continue
+        a, b, c = (clean_positions[p] for p in pos_ids)
+        e1 = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+        e2 = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+        n = _cross(e1, e2)
+        length = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
+        if length <= AREA_EPSILON:
+            continue
+        seen.add(key)
+        kept.append((tuple(ids), (n[0] / length, n[1] / length, n[2] / length), pos_ids))
+
+    used_positions = {}
+    new_positions = []
+    new_corners = []
+    new_triangles = []
+    for ids, face_normal, pos_ids in kept:
+        out_tri = []
+        for ci, old_pi in zip(ids, pos_ids):
+            pi = used_positions.get(old_pi)
+            if pi is None:
+                pi = used_positions[old_pi] = len(new_positions)
+                new_positions.append(clean_positions[old_pi])
+            corner = corners[ci]
+            normal = corner.normal
+            nlen = math.sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
+            if nlen <= NORMAL_EPSILON:
+                normal = face_normal
+            new_corners.append(Corner(pi, normal, corner.uv, corner.weights, corner.color, corner.src))
+            out_tri.append(len(new_corners) - 1)
+        new_triangles.append(tuple(out_tri))
+    mesh.positions = new_positions
+    mesh.corners = new_corners
+    mesh.triangles = new_triangles
+    return len(triangles) - len(kept)
+
+
 def validate_model_meshes(meshes, expected_materials=None, expected_count=None):
     """Checks every mesh of one LOD and the expected material set. Raises MeshValidationError."""
     items = list(meshes)

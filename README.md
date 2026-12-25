@@ -657,19 +657,22 @@ space, while small chunks stay RPKZ (zlib) when it is smaller. Extra-prop models
 
 ### Presets, manifests and the build cache
 
-`convert`, `props`, `npcs`, `sounds` and `vmodels` accept
-`--preset ultra-low|low|balanced|high`. `ultra-low` writes `.low` files, `low` keeps the old low-detail
-budgets, `balanced` writes full-detail files with middle budgets, and `high` keeps the old full-detail
-settings. Without `--preset`, the old `--tier high|low|both` choices work as before; with no flags,
-both files are built. `npcs` also keeps `npcs.ps2.pnpc` and the old `--tier` choices.
+`convert`, `props`, `npcs`, `sounds`, `vmodels` and `workshop` accept
+`--preset ultra-low|low|balanced|high` (`preview` accepts it too). `ultra-low` writes `.low` files, `low`
+keeps the old low-detail budgets, `balanced` writes full-detail files with middle budgets, and `high`
+keeps the old full-detail settings. Without `--preset`, the old `--tier high|low|both` choices work as
+before; with no flags, both files are built (`workshop` converts both detail levels the same way). `npcs`
+also keeps `npcs.ps2.pnpc` and the old `--tier` choices.
 
 Map, prop, NPC, view-model, sound, extra-prop, UI and Workshop builds print a summary with original
 size, converted size, savings and skipped assets. Each build writes a JSON manifest as
 `<output>.manifest.json` (for example `props.ppak.manifest.json`) with the source path, content hash,
 preset, LOD, triangle count, warnings and skipped entries. `convert`, `props`, `npcs`, `sounds` and
 `vmodels` also keep `.bspconv-cache.json` in the output folder: an unchanged build is skipped only when
-its input fingerprint and recorded output files (including the manifest) still match. `extras`, `ui`
-and `workshop` rebuild every time. Outputs and manifests are replaced atomically, and `PmapWriter`
+its input fingerprint and recorded output files (including the manifest) still match. The fingerprint
+includes the converter's own code, so a converter update rebuilds old outputs, and recorded output paths
+are absolute so a build skips from any folder. `extras`, `ui` and `workshop` rebuild every time; Workshop
+logs include each map's manifest summary. Outputs and manifests are replaced atomically, and `PmapWriter`
 checks PMAP sections before compression.
 
 Map conversion validates BSP lump ranges, face/edge/texinfo/dispinfo/lightmap/leaf/entity indices and
@@ -678,8 +681,8 @@ converter version is 2.0.0; PMAP v7, RPKX/RPKZ and all old pack formats stay com
 
 `tools/bspconv.sh preview <model.mdl> --arms <arms.mdl> -o sheet.png` renders idle, draw, fire and
 reload poses into one contact sheet with the same meshes and merged skeleton as `vmodels`. Missing
-actions become labelled placeholder tiles. Options include `--tier ultra-low|low|balanced|high`,
-`--skin N`, `--size PX` and `--no-arms`.
+actions become labelled placeholder tiles. Options include `--preset ultra-low|low|balanced|high`
+(or the same names with `--tier`), `--skin N`, `--size PX` and `--no-arms`.
 
 These checks pass on synthetic fixtures. Real game assets and a PSP/PPSSPP run were not available for
 this rewrite, so real-asset output, map sizes/RAM and on-device rendering are unverified.

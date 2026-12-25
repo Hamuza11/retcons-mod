@@ -206,7 +206,8 @@ def cmd_workshop(args):
 
     from .workshop import run
 
-    run(args.gmod, args.out, args.maps, list_only=args.list, all_maps=args.all, jobs=args.jobs)
+    run(args.gmod, args.out, args.maps, list_only=args.list, all_maps=args.all, jobs=args.jobs,
+        preset=getattr(args, "preset", None))
     if not args.list and not args.no_ui:
         import types
 
@@ -244,7 +245,7 @@ def cmd_props(args):
 
 def cmd_sounds(args):
     from .cache import BuildCache
-    from .config import normalize_preset, preset_suffix
+    from .config import normalize_preset, preset as preset_config, preset_suffix
     from .sounds import build_pack, read_sound_list
 
     os.makedirs(args.out, exist_ok=True)
@@ -254,11 +255,13 @@ def cmd_sounds(args):
         targets = [normalize_preset(args.preset)]
     else:
         targets = ["high", "low"] if args.tier == "both" else [args.tier]
-    # Both detail levels use the PSP's full 44.1 kHz output.
     for tier in targets:
         suffix = preset_suffix(tier)
+        # Both detail levels use the PSP's full 44.1 kHz output by default.
+        rate = int(preset_config(tier).get("sounds_rate", 44100))
         print(f"sounds [{tier}]")
-        build_pack(slist, args.gmod, os.path.join(args.out, f"sounds{suffix}.psnd"), 44100, cache=cache)
+        build_pack(slist, args.gmod, os.path.join(args.out, f"sounds{suffix}.psnd"), rate, cache=cache,
+                   preset=tier)
 
 
 def cmd_npcs(args):
@@ -314,8 +317,9 @@ def cmd_preview(args):
 
     try:
         fs = preview_mod._fs_from_steam(args.gmod)
+        tier = getattr(args, "preset", None) or args.tier
         meta = preview_mod.preview_viewmodel(fs, args.model, "" if args.no_arms else args.arms,
-                                             args.out, tier=args.tier, skin=args.skin, size=args.size)
+                                             args.out, tier=tier, skin=args.skin, size=args.size)
     except (OSError, ValueError) as exc:
         sys.exit(f"error: {exc}")
     print(f"{meta['path']}: {meta['width']}x{meta['height']}, "
@@ -413,6 +417,8 @@ def main(argv=None):
     pw.add_argument("--jobs", type=int, default=1, help="maps at once (big Workshop maps take a lot of memory)")
     pw.add_argument("--maps", default="maps.txt", help="the stock map list (a Workshop map named like one is skipped)")
     pw.add_argument("-o", "--out", default="../psp/data/maps")
+    pw.add_argument("--preset", choices=["ultra-low", "low", "balanced", "high"], default=None,
+                    help="quality preset (default: both detail levels)")
     pw.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")
     pw.set_defaults(func=cmd_workshop)
 
@@ -458,6 +464,8 @@ def main(argv=None):
     pvp.add_argument("--no-arms", action="store_true", help="preview the weapon without arms")
     pvp.add_argument("-o", "--out", default="viewmodel_preview.png")
     pvp.add_argument("--tier", choices=["ultra-low", "low", "balanced", "high"], default="low")
+    pvp.add_argument("--preset", choices=["ultra-low", "low", "balanced", "high"], default=None,
+                    help="quality preset (overrides --tier)")
     pvp.add_argument("--skin", type=int, default=0)
     pvp.add_argument("--size", type=int, default=256)
     pvp.add_argument("--gmod", default=DEFAULT_GMOD, help="GarrysMod install folder (default: auto-detected)")

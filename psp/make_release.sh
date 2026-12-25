@@ -157,7 +157,7 @@ wanted() {
 }
 
 # Your own saves and test files stay out: a fresh install starts with default settings, no achievements, no
-# saved builds (data/saves) and no servers added
+# saved builds (data/saves), no servers added, and no PC-side build manifests or cache files
 skip_names=(npcs.ps2.pnpc settings.cfg achievements.cfg autoload.txt servers.cfg update.log achievements.tmp)
 skipped() {
     local n
@@ -166,6 +166,9 @@ skipped() {
             return 0
         fi
     done
+    case "$1" in
+        *.manifest.json|.bspconv-cache.json) return 0 ;;
+    esac
     [[ "$2" == data/saves || "$2" == data/saves/* ]]
 }
 

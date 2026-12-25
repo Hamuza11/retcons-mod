@@ -7,6 +7,7 @@ only when the fingerprint matches and every recorded output still exists with
 the same content hash. A failed build never records an entry.
 """
 
+import hashlib
 import json
 import os
 
@@ -15,6 +16,35 @@ from .report import atomic_write_text, sha256_file
 
 CACHE_VERSION = 1
 MODEL_SUFFIXES = (".mdl", ".vvd", ".dx90.vtx", ".vtx")
+_CODE_FINGERPRINT = None
+
+
+def converter_code_fingerprint():
+    """SHA-256 over the converter's own Python source, so a code update invalidates old cache entries."""
+    global _CODE_FINGERPRINT
+    if _CODE_FINGERPRINT is None:
+        root = os.path.dirname(os.path.abspath(__file__))
+        h = hashlib.sha256()
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+            for name in sorted(filenames):
+                if not name.endswith(".py"):
+                    continue
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                h.update(rel.encode("utf-8") + b"\0")
+                try:
+                    with open(path, "rb") as f:
+                        while True:
+                            chunk = f.read(1 << 20)
+                            if not chunk:
+                                break
+                            h.update(chunk)
+                except OSError:
+                    h.update(b"<missing>")
+                h.update(b"\0")
+        _CODE_FINGERPRINT = h.hexdigest()
+    return _CODE_FINGERPRINT
 
 
 def _fs_bytes(fs, path):
@@ -35,7 +65,6 @@ def model_source_info(fs, mdl_path, read_textures=False):
         if data is None:
             continue
         if h is None:
-            import hashlib
             h = hashlib.sha256()
         h.update(suffix.encode("ascii") + b"\0")
         h.update(len(data).to_bytes(8, "little"))
@@ -71,9 +100,9 @@ class BuildCache:
     @staticmethod
     def fingerprint(parts):
         """SHA-256 over ordered JSON-safe parts (strings, numbers, bytes)."""
-        import hashlib
         h = hashlib.sha256()
         h.update(CONVERTER_VERSION.encode("ascii") + b"\0")
+        h.update(b"code\0" + converter_code_fingerprint().encode("ascii") + b"\0")
         for part in parts:
             if isinstance(part, (bytes, bytearray)):
                 kind, value = b"b", bytes(part)
@@ -118,12 +147,13 @@ class BuildCache:
         if not recorded:
             return None
         for path, info in recorded.items():
-            if not os.path.isfile(path):
+            abs_path = os.path.abspath(path)
+            if not os.path.isfile(abs_path):
                 return None
             try:
-                if os.path.getsize(path) != info.get("size"):
+                if os.path.getsize(abs_path) != info.get("size"):
                     return None
-                if sha256_file(path) != info.get("hash"):
+                if sha256_file(abs_path) != info.get("hash"):
                     return None
             except OSError:
                 return None
@@ -134,7 +164,8 @@ class BuildCache:
         out = {}
         for path in outputs:
             if path and os.path.isfile(path):
-                out[path] = {"hash": sha256_file(path), "size": os.path.getsize(path)}
+                abs_path = os.path.abspath(path)
+                out[abs_path] = {"hash": sha256_file(abs_path), "size": os.path.getsize(abs_path)}
         entry = {"fingerprint": fingerprint, "outputs": out}
         entry.update(meta)
         self.entries[key] = entry

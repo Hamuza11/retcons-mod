@@ -108,14 +108,14 @@ def decode_mp3(data):
             return decode_wav(f.read())
 
 
-def build_pack(sound_list, gmod_root, out_path, rate, log=print, report=None, cache=None):
+def build_pack(sound_list, gmod_root, out_path, rate, log=print, report=None, cache=None, preset=None):
     from .npcbuild import GAME_DIRS
     from .steam import game_dir
 
     fss = {"": GameFS(gmod_root)}
     cache_key = fingerprint = None
     if cache is not None:
-        cache_key = f"sounds:{os.path.abspath(out_path)}:{rate}"
+        cache_key = f"sounds:{os.path.abspath(out_path)}:{rate}:{preset or ''}"
         parts = []
         for name, loop, paths in sound_list:
             for path in paths:
@@ -125,14 +125,14 @@ def build_pack(sound_list, gmod_root, out_path, rate, log=print, report=None, ca
                 data = fss[game].read(rel)
                 parts.append((name, loop, path, sha256_bytes(data) if data is not None else None,
                               len(data) if data is not None else 0))
-        fingerprint = cache.fingerprint([repr(parts), rate])
+        fingerprint = cache.fingerprint([repr(parts), rate, preset or ""])
         hit = cache.should_skip(cache_key, fingerprint)
         if hit is not None:
             log(f"  cached {out_path}")
             return
     own_report = report is None
     if own_report:
-        report = BuildReport("sounds", preset=f"{rate}Hz", output=out_path, command="sounds")
+        report = BuildReport("sounds", preset=preset or f"{rate}Hz", output=out_path, command="sounds")
     sounds = []
     total = 0
     no_mp3 = 0

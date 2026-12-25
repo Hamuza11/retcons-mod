@@ -19,6 +19,7 @@ import tempfile
 from . import packdata
 from .pakpack import fmt_bytes, shrink_bytes
 from .packdata import EXTRAS_PACKS, _check_data_dir
+from .report import is_build_metadata
 
 UI_FILES = ("ui.pak", "thumbs.pak")
 CORE_PACKS = (
@@ -180,6 +181,8 @@ def _support_files(data_dir, map_groups):
         else:
             dirs.sort()
         for name in sorted(files):
+            if is_build_metadata(name):
+                continue  # manifests and the build cache stay on the PC
             rel = f"{rel_root}/{name}" if rel_root else name
             if not rel_root and name in HANDLED_TOP:
                 continue

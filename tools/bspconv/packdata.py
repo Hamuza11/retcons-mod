@@ -13,7 +13,7 @@ import os
 import struct
 
 from .pakpack import XHEADER, fmt_bytes, is_packed, pack_bytes, raw_size_of, shrink_bytes
-from .report import atomic_write
+from .report import atomic_write, is_build_metadata
 
 WHOLE_SUFFIXES = (".pmap", ".ppak", ".pnpc", ".psnd", ".pvmd", ".pnav")
 EXTRAS_PACKS = ("props_x.low.ppak", "props_x.ppak")
@@ -447,6 +447,8 @@ def storage_report(data_dir, log=print):
     files = []
     for root, _dirs, names in os.walk(data_dir):
         for name in names:
+            if is_build_metadata(name):
+                continue
             files.append(os.path.relpath(os.path.join(root, name), data_dir))
     groups = {}
 

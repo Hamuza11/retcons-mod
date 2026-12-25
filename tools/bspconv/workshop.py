@@ -86,27 +86,42 @@ def mounted_dirs():
     return [p for p in (game_dir(g) for g in MOUNTED) if os.path.isdir(p)]
 
 
-def convert_one(name, bsp, item, gmod, out_dir):
-    """Both detail levels and the NPC graph for one Workshop map; a line for the log."""
+def output_plan(preset=None):
+    """[(preset name, file suffix)] to build: one preset, or both legacy detail levels."""
+    from .config import normalize_preset, preset_suffix
+
+    if preset:
+        key = normalize_preset(preset)
+        return [(key, preset_suffix(key))]
+    return [("high", ""), ("low", ".low")]
+
+
+def convert_one(name, bsp, item, gmod, out_dir, preset=None):
+    """The chosen detail level(s) and the NPC graph for one Workshop map; a line for the log."""
     from .convert import convert_map
     from .nav import nav_for_map
 
     lines = []
     try:
-        # Resolve the map's content folders once for both detail levels.
+        # Resolve the map's content folders once for all detail levels.
         cdirs = content_dirs(item)
         fallback = mounted_dirs()
-        for tier, suffix in (("high", ""), ("low", ".low")):
+        for tier, suffix in output_plan(preset):
             convert_map(bsp, gmod, os.path.join(out_dir, f"{name}{suffix}.pmap"), tier, log=lines.append,
                         content_dirs=cdirs, fallback_dirs=fallback)
     except Exception as e:  # one map failing doesn't stop the rest
         return f"FAIL {name}: {type(e).__name__}: {e}"
     wrote = next((l for l in lines if "wrote" in l), "").strip()
+    summary = next((l.strip() for l in lines if l.strip().startswith("manifest:")), "")
     msg = f"OK   {name}  {wrote}  |  {nav_for_map(bsp, out_dir)}"
-    low_mb = raw_size(os.path.join(out_dir, f"{name}.low.pmap")) / (1024 * 1024)
-    if low_mb > TOO_BIG_MB:
-        msg += (f"\n     {name} is too big for a PSP: {low_mb:.1f} MB even in low detail, and the game has room for"
-                f" about {TOO_BIG_MB:g} MB of map (it says so when you load it)")
+    if summary:
+        msg += f"\n     {summary}"
+    low = os.path.join(out_dir, f"{name}.low.pmap")
+    if os.path.exists(low):
+        low_mb = raw_size(low) / (1024 * 1024)
+        if low_mb > TOO_BIG_MB:
+            msg += (f"\n     {name} is too big for a PSP: {low_mb:.1f} MB even in low detail, and the game has room for"
+                    f" about {TOO_BIG_MB:g} MB of map (it says so when you load it)")
     return msg
 
 
@@ -149,12 +164,17 @@ def thumbnails():
     return out
 
 
-def run(gmod, out_dir, maps_txt, list_only=False, all_maps=False, jobs=1, log=print):
+def run(gmod, out_dir, maps_txt, list_only=False, all_maps=False, jobs=1, log=print, preset=None):
+    plan = output_plan(preset)
+
+    def built(name):
+        return all(os.path.exists(os.path.join(out_dir, f"{name}{suffix}.pmap")) for _tier, suffix in plan)
+
     maps = find_maps(log)
     stock = stock_names(maps_txt)
     todo = []
     for name, bsp, item, title in maps:
-        done = os.path.exists(os.path.join(out_dir, name + ".pmap")) and os.path.exists(os.path.join(out_dir, name + ".low.pmap"))
+        done = built(name)
         size = os.path.getsize(bsp) // (1024 * 1024) if os.path.exists(bsp) else 0
         why = ""
         if len(name) > MAX_NAME:
@@ -162,7 +182,7 @@ def run(gmod, out_dir, maps_txt, list_only=False, all_maps=False, jobs=1, log=pr
         elif name in stock:
             why = "maps.txt has a map of that name"
         low = os.path.join(out_dir, name + ".low.pmap")
-        big = done and raw_size(low) / (1024 * 1024) > TOO_BIG_MB
+        big = done and os.path.exists(low) and raw_size(low) / (1024 * 1024) > TOO_BIG_MB
         log(f"{name:28s} {size:4d} MB  {'converted' if done else '-':9s}  {title} ({item})"
             f"{'  SKIPPED: ' + why if why else ''}{'  (too big for a PSP)' if big else ''}")
         if not why and (all_maps or not done):
@@ -176,9 +196,9 @@ def run(gmod, out_dir, maps_txt, list_only=False, all_maps=False, jobs=1, log=pr
         from multiprocessing import Pool
 
         with Pool(jobs) as pool:
-            for msg in pool.starmap(convert_one, [(n, b, i, gmod, out_dir) for n, b, i in todo]):
+            for msg in pool.starmap(convert_one, [(n, b, i, gmod, out_dir, preset) for n, b, i in todo]):
                 log(msg)
     else:
         for n, b, i in todo:
-            log(convert_one(n, b, i, gmod, out_dir))
+            log(convert_one(n, b, i, gmod, out_dir, preset))
     log(f"{write_list(usable, out_dir)} Workshop maps listed in {os.path.join(out_dir, LIST_NAME)}")

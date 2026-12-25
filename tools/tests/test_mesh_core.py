@@ -465,6 +465,46 @@ def test_nonmanifold_and_border_locks():
     validate_model_meshes([nonman])
 
 
+def test_real_model_defects_are_sanitized():
+    fs = MemoryFS()
+    verts = [
+        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0),
+        (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0),
+        (0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0),
+        (2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0),
+        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0),
+        (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0),
+        (0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0),
+    ]
+    dirty = {"material": "props/dirty", "verts": verts,
+             "lods": [[(0, 1, 2), (0, 1, 3), (4, 5, 6)]]}
+    path = add_fixture(fs, "dirty_mesh", [part("prop", [dirty])], version=44)
+    lods = load_canonical_lods(fs, path)
+    check(sorted(lods) == [0], "a LOD with recoverable defects still loads")
+    mesh = lods[0][0]
+    check(len(mesh.triangles) == 1, "zero-area and duplicate triangles are removed")
+    check(len(mesh.corners) == 3 and len(mesh.positions) == 3,
+          "only corners and positions of kept triangles remain")
+    check(all(abs(sum(x * x for x in c.normal) ** 0.5 - 1.0) < 1e-6 for c in mesh.corners),
+          "zero normal is repaired from the triangle face")
+    validate_model_meshes(lods[0], expected_count=1)
+    legacy = models.load_model(fs, path, 100)
+    validate_model(legacy)
+    check(legacy.tris == 1, "legacy model loads the cleaned mesh")
+
+
+def test_relaxed_simplifier_closes_small_boxes():
+    fs = MemoryFS()
+    path = add_fixture(fs, "relaxed_box", [part("prop", [box_mesh(
+        "props/crate", (-0.5, -0.5, -0.5, 0.5, 0.5, 0.5), 4, [4, 2, 1])])], version=44)
+    lods = load_canonical_lods(fs, path)
+    mesh = lods[1][0]
+    check(len(mesh.triangles) == 48, "box LOD 1 starts above the relaxed target")
+    report = simplify_model(lods[1], 4, relaxed=True)
+    check(0 < report.final_tris <= 4, f"relaxed pass reaches a tiny box budget: {report.final_tris}")
+    validate_model_meshes(lods[1], expected_count=1)
+
+
 def test_loader_multiweight_and_legacy_adapter():
     fs = MemoryFS()
     verts = [
@@ -527,6 +567,8 @@ def main():
         test_per_part_budget_and_report,
         test_protected_group_floor,
         test_nonmanifold_and_border_locks,
+        test_real_model_defects_are_sanitized,
+        test_relaxed_simplifier_closes_small_boxes,
         test_loader_multiweight_and_legacy_adapter,
     ]
     for test in tests:
