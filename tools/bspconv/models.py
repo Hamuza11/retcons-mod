@@ -107,24 +107,47 @@ def _qem_decimate(m, target, protected_groups=None):
     from .model.adapt import from_studio_model, to_studio_model
     from .model.simplify import simplify_model
 
+    # Give protected hand groups a margin from the spare budget so rebuild cleanup can
+    # drop a few degenerate or duplicate triangles without losing the real floor.
+    floor_groups = protected_groups
+    if protected_groups:
+        floors = [max(0, int(floor)) for _bones, floor in protected_groups]
+        sets = [set(bones) for bones, _floor in protected_groups]
+        # Bone sets that share a bone are one family. A nested floor (fingers inside the
+        # hand floor) does not add to the reserve; the family keeps its largest floor.
+        parent = list(range(len(sets)))
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(len(sets)):
+            for j in range(i + 1, len(sets)):
+                if sets[i] & sets[j]:
+                    ri, rj = find(i), find(j)
+                    if ri != rj:
+                        parent[rj] = ri
+        family_floor = {}
+        for i, floor in enumerate(floors):
+            r = find(i)
+            family_floor[r] = max(family_floor.get(r, 0), floor)
+        spare = target - sum(family_floor.values())
+        boost = spare // (2 * len(family_floor)) if spare > 0 and family_floor else 0
+        if boost > 0:
+            floor_groups = [(bones, floor + boost) for (bones, floor) in protected_groups]
     meshes = from_studio_model(m)
-    report = simplify_model(meshes, target, protected_groups=protected_groups)
+    report = simplify_model(meshes, target, protected_groups=floor_groups)
     if report.final_tris > target:
-        # Real first-person rigs can have open shells or many small closed parts that the
-        # topology-locked pass cannot shrink to the budget. Retry from the clean source
-        # with the relaxed pass; it still keeps rigid bone seams and rejects bad triangles.
-        # Give protected hand groups a margin from the spare budget so rebuild cleanup
-        # cannot drop a hand below its real floor.
-        relaxed_groups = protected_groups
-        if protected_groups:
-            floors = [max(0, int(floor)) for _bones, floor in protected_groups]
-            spare = target - sum(floors)
-            boost = spare // (2 * len(protected_groups)) if spare > 0 and protected_groups else 0
-            if boost > 0:
-                relaxed_groups = [(bones, floor + boost)
-                                  for (bones, floor) in protected_groups]
+        # Real first-person rigs can have open shells, smooth skin across many bones, or
+        # many small sealed parts that the topology-locked pass cannot shrink to the
+        # budget. Retry from the clean source with the relaxed pass. It keeps the
+        # protected hand and finger floors and triangle orientation. Seams inside one
+        # hand or between unprotected bones may collapse; seam edges may move to the
+        # other bone. Rigid weights follow the surviving vertex's bone.
         meshes = from_studio_model(m)
-        report = simplify_model(meshes, target, protected_groups=relaxed_groups, relaxed=True)
+        report = simplify_model(meshes, target, protected_groups=floor_groups, relaxed=True)
     out = to_studio_model(meshes, m.name)
     m.meshes = out.meshes
     m.tris = out.tris

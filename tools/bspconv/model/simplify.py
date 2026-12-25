@@ -62,8 +62,14 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
     protected_groups: [(set of bone indices, floor triangles), ...]. Components whose
     bones all belong to the set keep at least the floor before other parts get budget.
     relaxed: fallback mode for real meshes with open borders or many small closed parts.
-    It keeps rigid bone seams, orientation and valid triangles, but drops the border,
-    non-manifold and link-condition locks that otherwise stop a model above its budget.
+    It drops the border, non-manifold and link-condition locks, keeps the floors of the
+    protected bone groups and the orientation of every triangle, and can move a rigid
+    bone seam inside one group (or between unprotected bones). Seams between a protected
+    group and other bones stay fixed. Protected floors are counted for the whole group,
+    not per connected part, so a mesh cut into many small bone parts can still reach the
+    target. Rigid single-bone skin weights follow the surviving vertex's bone. If locked
+    edges still leave the mesh above the target, the smallest leftover triangles that no
+    protected floor needs are dropped.
     Returns a SimplifyReport with one entry per connected part.
     """
     if not isinstance(meshes, list):
@@ -268,6 +274,55 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
             comp_budget[c] = min(comp_count[c], max(1, s * 3 // 4)) if s > 0 else 0
     live_comp = list(comp_count)
 
+    # Relaxed mode budgets by protection family instead of by connected part. Real first-person
+    # meshes are cut at every rigid bone border into many tiny parts; giving each tiny part
+    # its own floor keeps the model above the target. Protected bone sets that share a bone
+    # are one family, so seams inside a hand (hand to fingers) may still collapse. Every
+    # protected entry keeps its own floor, counted over all triangles whose bones are inside
+    # its bone set (a finger floor is a subset of the hand floor).
+    family_of_bone = {}
+    group_sets = []
+    group_floors = {}
+    if relaxed and protected_groups:
+        for gi, (bones, floor) in enumerate(protected_groups):
+            group_sets.append({int(b) for b in bones})
+            group_floors[gi] = max(0, int(floor))
+        fam = list(range(len(group_sets)))
+
+        def ffind(x):
+            while fam[x] != x:
+                fam[x] = fam[fam[x]]
+                x = fam[x]
+            return x
+
+        for i in range(len(group_sets)):
+            for j in range(i + 1, len(group_sets)):
+                if group_sets[i] & group_sets[j]:
+                    ra, rb = ffind(i), ffind(j)
+                    if ra != rb:
+                        fam[rb] = ra
+        for gi, bones in enumerate(group_sets):
+            for b in bones:
+                family_of_bone.setdefault(b, ffind(gi))
+    node_family = [family_of_bone.get(b, -1) if b is not None else -2 for b in node_bone]
+
+    def tri_keeps(tid, override=None):
+        """Indices of protected entries whose bone set holds all three corner bones."""
+        if not group_sets:
+            return ()
+        bones_now = []
+        for cid in tri_corners[tid]:
+            node = corners[cid][0]
+            bones_now.append(override.get(node, node_bone[node]) if override else node_bone[node])
+        return [gi for gi, allowed in enumerate(group_sets)
+                if all(b is not None and b in allowed for b in bones_now)]
+
+    group_live = [0] * len(group_sets)
+    if relaxed:
+        for tid in range(len(tri_corners)):
+            for gi in tri_keeps(tid):
+                group_live[gi] += 1
+
     alive_node = [True] * len(nodes_pos)
     live = len(tri_corners)
 
@@ -395,9 +450,15 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
             if u in border_nodes or v in border_nodes:
                 return True  # keep open borders fixed
         bu, bv = node_bone[u], node_bone[v]
-        if bu is None or bv is None or bu != bv:
+        if bu is None or bv is None:
+            return True  # unknown bone at a shared position
+        if bu == bv:
+            return False
+        if not relaxed:
             return True  # rigid bone border
-        return False
+        # Relaxed: a seam may collapse inside one protection family or between unprotected
+        # bones, but never across the border of a protected hand family.
+        return node_family[u] != node_family[v]
 
     def plan_collapse(u, v, pos, killed):
         """Checks a collapse and returns the corner updates, or None if it is unsafe."""
@@ -431,6 +492,11 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
                 return None
             bs = (b0, b1, b2)
             has_color = any(corners[c][3] is not None for c in cids)
+            # The legacy rigid pipeline stores one bone per corner. Moving a seam onto the
+            # surviving vertex then simply rebinds the corner to that vertex's bone; there
+            # are no blended weights to interpolate. Multi-bone corners keep the old rule.
+            rigid = relaxed and all(
+                len(corners[c][4]) == 1 and abs(corners[c][4][0][1] - 1.0) <= 1e-6 for c in cids)
             for slot, cid in enumerate(cids):
                 node = corners[cid][0]
                 if node not in (u, v):
@@ -438,7 +504,6 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
                 nn = np.zeros(3)
                 uv = np.zeros(2)
                 col = np.zeros(4) if has_color else None
-                wacc = {}
                 for k, c in enumerate(cids):
                     corner = corners[c]
                     bk = bs[k]
@@ -449,24 +514,30 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
                         arr = np.zeros(4)
                         arr[:len(cc)] = cc[:4]
                         col += bk * arr
-                    for bone, weight in corner[4]:
-                        wacc[bone] = wacc.get(bone, 0.0) + bk * float(weight)
                 nlen = float(np.linalg.norm(nn))
                 if nlen < MIN_NORMAL_DOT or not math.isfinite(nlen):
                     return None
                 nn = nn / nlen
                 if not all(math.isfinite(float(x)) for x in uv):
                     return None
-                items = sorted(((b, val) for b, val in wacc.items() if val > 1e-8),
-                               key=lambda pair: (-pair[1], pair[0]))[:MAX_WEIGHTS]
-                if not items:
-                    return None
-                total = sum(val for _b, val in items)
-                if total <= 1e-8 or not math.isfinite(total):
-                    return None
-                weights = tuple((b, float(val / total)) for b, val in items)
-                if dominant_bone(weights) != target_bone:
-                    return None
+                if rigid:
+                    weights = ((target_bone, 1.0),)
+                else:
+                    wacc = {}
+                    for k, c in enumerate(cids):
+                        bk = bs[k]
+                        for bone, weight in corners[c][4]:
+                            wacc[bone] = wacc.get(bone, 0.0) + bk * float(weight)
+                    items = sorted(((b, val) for b, val in wacc.items() if val > 1e-8),
+                                   key=lambda pair: (-pair[1], pair[0]))[:MAX_WEIGHTS]
+                    if not items:
+                        return None
+                    total = sum(val for _b, val in items)
+                    if total <= 1e-8 or not math.isfinite(total):
+                        return None
+                    weights = tuple((b, float(val / total)) for b, val in items)
+                    if dominant_bone(weights) != target_bone:
+                        return None
                 color = None
                 if col is not None:
                     if not all(math.isfinite(float(x)) for x in col):
@@ -494,10 +565,32 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
         killed = [tid for tid in node_tris[u] if alive_tri[tid] and v in tri_ps_now(tid)]
         if not killed or (not relaxed and len(killed) != 2):
             continue
-        comp = comp_of_tri[killed[0]]
-        if live_comp[comp] - len(killed) < comp_budget[comp]:
-            continue
-        if not relaxed:
+        if relaxed:
+            if live - len(killed) < max(1, target):
+                continue
+            delta = [0] * len(group_sets)
+            if group_sets:
+                killed_set = set(killed)
+                target_bone = node_bone[v]
+                for tid in killed:
+                    for gi in tri_keeps(tid):
+                        delta[gi] -= 1
+                for tid in node_tris[u] | node_tris[v]:
+                    if not alive_tri[tid] or tid in killed_set:
+                        continue
+                    before = tri_keeps(tid)
+                    after = tri_keeps(tid, {u: target_bone, v: target_bone})
+                    for gi in before:
+                        delta[gi] -= 1
+                    for gi in after:
+                        delta[gi] += 1
+                if any(group_live[gi] + delta[gi] < group_floors.get(gi, 0)
+                       for gi in range(len(group_sets))):
+                    continue
+        else:
+            comp = comp_of_tri[killed[0]]
+            if live_comp[comp] - len(killed) < comp_budget[comp]:
+                continue
             if not (node_manifold(u) and node_manifold(v)):
                 continue
             if not link_condition_ok(u, v):
@@ -506,6 +599,16 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
         if abs(cost - cost_now) > 1e-6 * max(1.0, abs(cost)):
             continue  # stale heap entry: quadrics changed
         updates = plan_collapse(u, v, pos, killed)
+        if updates is None and relaxed:
+            # The optimal point can sit far outside a neighbouring triangle, so the UV chart
+            # check rejects it. On a tight budget, try the edge ends and the midpoint before
+            # giving up on this edge; every other check (orientation, area) still applies.
+            pa, pb = nodes_pos[u], nodes_pos[v]
+            for alt in (pa, pb, (pa + pb) * 0.5):
+                updates = plan_collapse(u, v, alt, killed)
+                if updates is not None:
+                    pos = alt
+                    break
         if updates is None:
             continue
         w = np.asarray(pos, dtype=float)
@@ -513,7 +616,7 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
         for tid in killed:
             alive_tri[tid] = False
             live -= 1
-            live_comp[comp] -= 1
+            live_comp[comp_of_tri[tid]] -= 1
             tc = tri_corners[tid]
             ps = [corners[c][0] for c in tc]
             for cid in tc:
@@ -555,6 +658,9 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
         alive_node[u] = False
         node_tris[u].clear()
         Q[v] += Q[u]
+        if relaxed:
+            for gi, d in enumerate(delta):
+                group_live[gi] += d
         for tid in affected:
             tc = tri_corners[tid]
             ps = (corners[tc[0]][0], corners[tc[1]][0], corners[tc[2]][0])
@@ -565,6 +671,34 @@ def simplify_model(meshes, target, protected_groups=None, relaxed=False):
                 c1, _x = edge_plan(x, v)
                 a, b = (x, v) if x < v else (v, x)
                 heapq.heappush(heap, (c1, a, b))
+
+    if relaxed and live > target:
+        # The heap can run out above the target when every remaining edge is locked by a
+        # protected floor or would flip a triangle. Drop the least important leftover
+        # triangles that no protected floor needs (small open pieces and seam triangles),
+        # smallest area first, until the budget is met. Keep at least one triangle.
+        stop = max(1, target)
+        removable = []
+        for tid in range(len(tri_corners)):
+            if not alive_tri[tid]:
+                continue
+            keeps = tri_keeps(tid)
+            if any(group_live[gi] - 1 < group_floors.get(gi, 0) for gi in keeps):
+                continue
+            a, b, c = (nodes_pos[n] for n in tri_ps_now(tid))
+            area = 0.5 * float(np.linalg.norm(np.cross(b - a, c - a)))
+            removable.append((len(keeps), area, tid))
+        removable.sort()
+        for _keeps, _area, tid in removable:
+            if live <= stop:
+                break
+            for gi in tri_keeps(tid):
+                group_live[gi] -= 1
+            alive_tri[tid] = False
+            live -= 1
+            live_comp[comp_of_tri[tid]] -= 1
+            for cid in tri_corners[tid]:
+                node_tris[corners[cid][0]].discard(tid)
 
     # Rebuild each mesh from the surviving triangles.
     keep = []

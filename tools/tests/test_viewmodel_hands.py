@@ -42,6 +42,38 @@ def arm_fixture(fs, name, bones=None, index=None, **kw):
     return add_fixture(fs, name, arms_parts(bones, index, **kw), version=44, bones=bones)
 
 
+def smooth_arm_fixture(fs, name, n0=6, resolutions=(6, 2)):
+    """Arms with smooth skin weights across forearm, upper arm, hand and finger bones.
+
+    The rigid dominant-bone conversion turns this into many small bone parts, like a real
+    Source first-person arm mesh.
+    """
+    bones, index = arm_bone_table()
+    meshes = []
+    for side in "lr":
+        x0 = -0.75 if side == "l" else 0.15
+        names = ["forearm", "upperarm", "hand"] + [f"finger{f}" for f in range(5)]
+        side_bones = [index[f"valvebiped.bip01_{side}_{n}"] for n in names]
+        base = box_mesh("arms/skin", (x0, -0.8, 0.0, x0 + 0.5, 0.6, 0.2), n0, list(resolutions),
+                        bone=0)
+        verts = []
+        for v in base["verts"]:
+            x, y, z, u, vv, nx, ny, nz, _bone = v
+            if y > 0.25:
+                dom = side_bones[3 + min(4, int((y - 0.25) / 0.07))]
+            elif y > -0.3:
+                dom = side_bones[2]
+            elif y > -0.55:
+                dom = side_bones[0]
+            else:
+                dom = side_bones[1]
+            k = side_bones.index(dom)
+            other = side_bones[(k + (1 if x > x0 + 0.25 else -1)) % len(side_bones)]
+            verts.append((x, y, z, u, vv, nx, ny, nz, ((dom, 0.7), (other, 0.3))))
+        meshes.append({"material": "arms/skin", "verts": verts, "lods": base["lods"]})
+    return add_fixture(fs, name, [part("arms", meshes)], version=44, bones=bones)
+
+
 def weapon_fixture(fs, name, bones, index, n0=8, resolutions=(8,)):
     return add_fixture(fs, name, weapon_parts(index["weapon_root"], n0=n0, resolutions=resolutions),
                        version=44, bones=bones)
@@ -206,6 +238,22 @@ def test_invalid_bind_matrix_is_rejected():
                       "bad weapon bind matrix", "orthonormal")
 
 
+def test_smooth_skin_arms_reach_budget():
+    fs = MemoryFS()
+    path = smooth_arm_fixture(fs, "arms_smooth")
+    for budget in (360, 220):
+        arms = viewmodels.load_arms_model(fs, path, max_tris=budget)
+        check(arms is not None and arms.tris <= budget,
+              f"smooth-skin arms reach budget {budget}: {arms.tris}")
+        check(arms.arms_lod == 0, "the finest fingered LOD is used")
+        prof = viewmodels.hand_profile(arms, arms.arm_rig)
+        for label, info in zip(("left", "right"), prof):
+            check(info["hand_tris"] >= viewmodels.HAND_MIN_TRIS,
+                  f"{label} hand keeps its floor at budget {budget}: {info['hand_tris']}")
+            check(info["finger_tris"] > 0, f"{label} fingers survive at budget {budget}")
+        validate_model(arms, budget=budget)
+
+
 def test_texture_roles():
     for name in ("low", "high"):
         tier = vmbuild.TIERS[name]
@@ -230,6 +278,7 @@ def main():
         test_pose_and_no_unposed_vertices,
         test_missing_hand_or_bone_is_an_error,
         test_invalid_bind_matrix_is_rejected,
+        test_smooth_skin_arms_reach_budget,
         test_texture_roles,
     ]
     for test in tests:

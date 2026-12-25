@@ -505,6 +505,22 @@ def test_relaxed_simplifier_closes_small_boxes():
     validate_model_meshes(lods[1], expected_count=1)
 
 
+def test_relaxed_simplifier_reaches_dense_mesh_target():
+    fs = MemoryFS()
+    path = add_fixture(fs, "relaxed_dense", [part("prop", [box_mesh(
+        "props/crate", (-0.5, -0.5, -0.5, 0.5, 0.5, 0.5), 8, [8, 4])])], version=44)
+    lods = load_canonical_lods(fs, path)
+    check(len(lods[0][0].triangles) == 768, "dense box starts at 768 triangles")
+    report = simplify_model(lods[0], 4, relaxed=True)
+    check(report.final_tris == 4, f"relaxed pass reaches a tiny dense box budget: {report.final_tris}")
+    validate_model_meshes(lods[0], expected_count=1)
+    # A one-triangle budget must not empty the model.
+    lods = load_canonical_lods(fs, path)
+    report = simplify_model(lods[0], 1, relaxed=True)
+    check(report.final_tris == 1, f"relaxed pass keeps one triangle: {report.final_tris}")
+    validate_model_meshes(lods[0], expected_count=1)
+
+
 def test_loader_multiweight_and_legacy_adapter():
     fs = MemoryFS()
     verts = [
@@ -569,6 +585,7 @@ def main():
         test_nonmanifold_and_border_locks,
         test_real_model_defects_are_sanitized,
         test_relaxed_simplifier_closes_small_boxes,
+        test_relaxed_simplifier_reaches_dense_mesh_target,
         test_loader_multiweight_and_legacy_adapter,
     ]
     for test in tests:

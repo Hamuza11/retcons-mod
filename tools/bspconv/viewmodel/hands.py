@@ -24,6 +24,7 @@ LOW_ARMS_TRIS = 360
 LOW_DETAIL_MAX_TRIS = LOW_WEAPON_TRIS + LOW_ARMS_TRIS
 LOW_DETAIL_ROOT_LOD = 1
 HAND_MIN_TRIS = 96  # protected floor for each hand, measured from the finger-posable meshes
+FINGER_MIN_TRIS = 15  # part of the hand floor kept on finger bones (about 3 per finger)
 
 
 def viewmodel_budgets(total=None):
@@ -128,7 +129,16 @@ def load_arms_model(fs, arms_path, max_tris=None, skin=0):
         floor = min(HAND_MIN_TRIS, max_tris // 2)
         protected = []
         for side in rig["sides"]:
-            protected.append((set(side["bone_set"]), floor))
+            # The hand floor covers the whole hand (hand and fingers). The finger floor is a
+            # subset of it: enough triangles stay on finger bones so the posed model still
+            # has fingers after simplification. The full hand set comes first, so strict
+            # part budgets still spend the floor once.
+            hand_set = set(side["bone_set"])
+            fingers = set(side["finger_bones"])
+            if hand_set:
+                protected.append((hand_set, floor))
+            if fingers and floor > 0:
+                protected.append((fingers, min(FINGER_MIN_TRIS, max(1, floor // 2))))
         _qem_decimate(arms, max_tris, protected_groups=protected)
         arms.meshes = [mesh for mesh in arms.meshes if mesh.tris]
         _refresh_bounds(arms)

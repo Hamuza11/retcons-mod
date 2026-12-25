@@ -67,8 +67,11 @@ PMAP sections are validated before compression.
 fire and reload poses into a contact sheet with placeholder tiles for missing actions.
 - **Real-model fixes:** real Source models with zero-area triangles, duplicate triangles or zero
 corner normals are cleaned or repaired instead of rejecting the whole LOD. Arm simplification retries
-with a relaxed pass (still keeping rigid bone seams and protected hand floors) when open borders or
-small closed parts stall above the triangle budget. Weapon model lookup accepts TF2's
+with a relaxed pass when open borders, smooth skin across many bones or small closed parts stall above
+the triangle budget. The relaxed pass keeps the protected hand and finger floors and triangle
+orientation; it collapses bone seams inside one hand or between unprotected bones and binds the moved
+vertices to the surviving vertex's bone. If locked edges still leave it above the target, it drops the
+smallest leftover triangles that no protected floor needs. Weapon model lookup accepts TF2's
 `models/weapons/w_models/` path and the flat `models/weapons/` spelling. The UI pack skips a
 spawn icon whose model fails to load instead of aborting the whole `ui.pak` build.
 - **Tests:** `tools/tests/run_all.py` runs every converter test file. New tests cover strict source
