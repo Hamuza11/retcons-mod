@@ -397,8 +397,8 @@ void ents_client_update(Map *m, float dt) {
     }
 }
 
-int ents_use(Map *m, vec3 eye, vec3 dir) {
-    // What's the nearest usable entity box along the ray, before any wall?
+// The nearest usable entity box along the ray, before any wall: -1 if none
+static int use_target(Map *m, vec3 eye, vec3 dir) {
     Trace tr;
     cm_trace_line(m, eye, v3_mad(eye, dir, USE_REACH), MASK_PLAYERSOLID, NULL, 0, &tr);
     int best = -1;
@@ -432,9 +432,19 @@ int ents_use(Map *m, vec3 eye, vec3 dir) {
             best = i;
         }
     }
-    if (best < 0) return 0;
+    if (best < 0) return -1;
     // A wall in between blocks the use (entities themselves are part of the trace, so allow a margin)
-    if (tr.fraction * USE_REACH + 12.0f < best_t) return 0;
+    if (tr.fraction * USE_REACH + 12.0f < best_t) return -1;
+    return best;
+}
+
+int ents_usable(Map *m, vec3 eye, vec3 dir) {
+    return use_target(m, eye, dir) >= 0;
+}
+
+int ents_use(Map *m, vec3 eye, vec3 dir) {
+    int best = use_target(m, eye, dir);
+    if (best < 0) return 0;
     activate(m, best, eye);
     return 1;
 }

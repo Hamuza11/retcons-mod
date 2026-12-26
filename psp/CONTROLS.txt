@@ -1,4 +1,4 @@
-HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v2.0.0)
+HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v2.1.0)
 =========================================
 
 ON FOOT                      PSP
@@ -7,7 +7,8 @@ Move                         Analog nub
 Look                         Square / Circle (left /
                              right), Triangle / Cross
                              (up / down)
-Jump                         L
+Jump                         L (with the Crossbow: hold L
+                               to use the scope instead)
 Crouch (toggle)              Tap D-pad Down
 Quick chat (messages and     Hold D-pad Down
   gestures; see below)
@@ -16,6 +17,8 @@ Reload                       Hold D-pad Left
 Next weapon                  Tap D-pad Left
 Use (doors, buttons,         D-pad Right
   thrusters, hoverballs)
+Previous weapon              Tap D-pad Right, with
+                               nothing to use in reach
 Carry a light prop           Hold D-pad Right
   (let go to drop, R throws)
 Flashlight                   Hold D-pad Right
@@ -30,19 +33,23 @@ Noclip (fly)                 Hold Select
 Pause menu                   Start
 Respawn after dying          X or R
 
+When you die, the view moves behind your own body on the ground until you respawn.
 
-WEAPONS (D-pad Left cycles through them)
+WEAPONS (D-pad Left cycles through them; tap D-pad Right on empty air goes back)
   Hands, Physics Gun, Gravity Gun, Tool Gun, Crowbar, Pistol, .357 Magnum, SMG, Shotgun,
   AR2, Crossbow, RPG, Grenade, Bug Bait
 
 Physics Gun
   Grab and hold              Hold R
-  Freeze in place            L (while holding)
+  Freeze a prop in place     Tap L (while holding)
+  Launch a prop              Hold L (while holding)
+  Freeze a ragdoll           L (while holding)
   Push away / pull closer    D-pad Up / Down
   Rotate                     D-pad Left / Right
   Rotate on every axis       Hold X and push the circle pad (left/right
                                turns it, up/down tips it away or towards
                                you). You stand still while you do.
+                               X alone still looks down.
   Works on props and on ragdolls (grab any limb).
 
 Gravity Gun
@@ -56,8 +63,10 @@ Hands
   Close, light things only.
 
 AR2                          R fires (hold for automatic)
-Crossbow                     R fires a bolt: fast, drops a little, sticks in walls.
-                             Reloads after every shot.
+Crossbow                     Hold L to look through the scope: a zoomed
+                             view with a crosshair and slower look.
+                             R fires a bolt: fast, drops a little, sticks
+                             in walls. Reloads after every shot.
 RPG                          R fires a rocket. It steers towards wherever you aim
                              until it hits, so keep aiming at the target.
 Grenade                      R throws one. It bounces and goes off after 2.5 seconds.

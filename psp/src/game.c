@@ -71,6 +71,9 @@ static void (*g_log)(const char *msg);
 static float g_flash_hold; // how long D-pad Right has been held
 static int g_flash_fired;
 #endif
+static int g_use_tap;      // D-pad Right pressed with nothing to use: a quick tap picks the previous weapon
+static int g_scoped;       // Crossbow scope up (L held): zoomed view and scope overlay
+static float g_phys_lhold; // Physics Gun: how long L has been held with a prop in hand
 
 #define LOOK_YAW_SPEED 150.0f  // deg/s at full speed
 #define LOOK_PITCH_SPEED 110.0f
@@ -172,6 +175,12 @@ static const char *k_weapon_vms[WEAPON_COUNT] = {NULL, "_vm_physgun", "_vm_gravg
 #define HANDS_MAX_MASS 35.0f
 #define HANDS_RANGE 96.0f
 #define HANDS_THROW_SPEED 500.0f
+// Physics gun: a tap of L freezes a prop in place; holding L launches it away (like the gravity gun's punt)
+#define PHYSGUN_LAUNCH_SPEED 1200.0f
+#define PHYSGUN_LAUNCH_HOLD 0.35f
+// Crossbow scope (hold L): a zoomed view with a scope overlay, and slower look for fine aim
+#define CROSSBOW_SCOPE_FOV 26.0f
+#define CROSSBOW_SCOPE_LOOK 0.45f
 
 // HL2's weapons, roughly as they handle in GMod
 typedef struct {
@@ -688,6 +697,7 @@ static void player_box(int s, vec3 feet, int ducked, vec3 *lo, vec3 *hi);
 static void gm_respawn_request(int s);
 static void gm_puppet(int s);
 static int gm_next_weapon(int w);
+static int gm_prev_weapon(int w);
 static void gm_reset(void);
 static void gm_start_scripts(void);
 static void gm_local_update(float dt);
@@ -1396,6 +1406,9 @@ int game_start(const char *map_name, char *err, int err_len) {
     memset(G.notes, 0, sizeof(G.notes));
     G.was_on_ground = 1;
     G.switch_time = 0.0f;
+    g_scoped = 0;
+    g_use_tap = 0;
+    g_phys_lhold = 0.0f;
     G.health = 100.0f;
     G.suit = 100.0f;
     G.dead_time = 0.0f;
@@ -2448,16 +2461,18 @@ static void physgun_release(int quiet) {
     G.held = -1;
     G.held_rag = -1;
     G.use_carry = 0;
+    g_phys_lhold = 0.0f;
 }
 
 static void physgun_drive(int i, vec3 want_pos, quat want_rot);
+static void launch_body(int i, float speed_50kg);
 
-// Physics gun: holding X while holding a prop turns it with the circle pad (GMod's E and mouse), and
-// the player stands still and stops looking down meanwhile
+// Physics gun: holding X and moving the circle pad turns the held prop on every axis (GMod's E and
+// mouse); the player stands still meanwhile. Without the stick, X alone still looks down as usual.
 #define PHYSGUN_ROTATE_SPEED 150.0f // degrees a second, stick pushed all the way
 static int physgun_rotating(const InputState *in) {
     return G.weapon == WEAPON_PHYSGUN && G.held >= 0 && !G.use_carry && (in->held & PSP_CTRL_RTRIGGER) &&
-           (in->held & PSP_CTRL_CROSS);
+           (in->held & PSP_CTRL_CROSS) && (in->ax != 0.0f || in->ay != 0.0f);
 }
 
 // The physics gun holding a ragdoll by one bone: the rest of it dangles
@@ -2526,16 +2541,30 @@ static void physgun_update(const InputState *in, float dt) {
         physgun_release(0);
         return;
     }
-    if (in->pressed & PSP_CTRL_LTRIGGER) { // freeze in place, GMod's right click
-        if (is_client()) send_cmd(CMD_FREEZE, G.held, 0, 0, NULL, 0);
-        b->frozen = 1;
-        b->held = 0;
-        b->vel = v3(0, 0, 0);
-        b->angvel = v3(0, 0, 0);
-        physgun_release(1);
-        play(G.snd.freeze, 0.7f);
-        toast("Frozen");
-        return;
+    // L: a tap freezes the prop in place (GMod's right click); holding it launches the prop away
+    if (in->pressed & PSP_CTRL_LTRIGGER) g_phys_lhold = 0.0001f;
+    if (g_phys_lhold > 0.0f) {
+        if (in->held & PSP_CTRL_LTRIGGER) {
+            g_phys_lhold += dt;
+            if (g_phys_lhold >= PHYSGUN_LAUNCH_HOLD) {
+                int i = G.held;
+                physgun_release(1);
+                launch_body(i, PHYSGUN_LAUNCH_SPEED);
+                play(G.snd.punt, 0.8f);
+                G.kick = 4.0f;
+                return;
+            }
+        } else { // let go before the hold time: freeze
+            if (is_client()) send_cmd(CMD_FREEZE, G.held, 0, 0, NULL, 0);
+            b->frozen = 1;
+            b->held = 0;
+            b->vel = v3(0, 0, 0);
+            b->angvel = v3(0, 0, 0);
+            physgun_release(1);
+            play(G.snd.freeze, 0.7f);
+            toast("Frozen");
+            return;
+        }
     }
     if (in->held & PSP_CTRL_UP) G.hold_dist += 300.0f * dt;
     if (in->held & PSP_CTRL_DOWN) G.hold_dist -= 300.0f * dt;
@@ -5761,6 +5790,7 @@ static void damage_player(float amount) {
         G.dead_time = 0.001f;
         physgun_release(1);
         G.qmenu = 0;
+        G.cam_view = -1; // show your own body, not a Camera tool view
     }
 }
 
@@ -7603,6 +7633,7 @@ static void client_apply_players(const PkPlayers *pk) {
                     G.dead_time = 0.001f;
                     physgun_release(1);
                     G.qmenu = 0;
+                    G.cam_view = -1; // show your own body, not a Camera tool view
                 }
             }
             continue;
@@ -8442,6 +8473,7 @@ GameResult game_update(const InputState *in, float dt) {
         in = &test_in;
     }
     g_buttons = in->held;
+    g_scoped = 0; // the crossbow scope: set again below while it is held up
     later_update(dt);
     gm_local_update(dt); // what the gamemode decided: a respawn, weapons, a disguise...
     items_update(dt);
@@ -8469,7 +8501,13 @@ GameResult game_update(const InputState *in, float dt) {
         MoveCmd still = {0};
         still.yaw = G.yaw;
         player_move(&G.player, &G.map, &still, NULL, 0, dt);
-        npc_self_set(0, -1, G.player.origin, G.yaw, dt);
+        if (G.dead_time > 0.0f) { // own corpse: lies where you fell, even if you were disguised
+            npc_self_set(1, 1, player_model(), G.player.origin, G.yaw, dt);
+            npc_puppet_disguise(-1, 0, 0, 0);
+        } else {
+            npc_self_set(0, 0, player_model(), G.player.origin, G.yaw, dt); // just respawned: hide it
+        }
+        npc_puppet_tint(-1, body_tint(g_settings.player_colour));
         if (is_client()) {
             ents_client_update(&G.map, dt);
         } else {
@@ -8552,6 +8590,7 @@ GameResult game_update(const InputState *in, float dt) {
             g_flash_hold += dt;
             if (g_flash_hold >= SELECT_HOLD_TIME && !g_flash_fired) {
                 g_flash_fired = 1;
+                g_use_tap = 0; // the hold was the flashlight, not a tap for the previous weapon
                 g_flashlight = !g_flashlight;
                 play(G.snd.menu_move, 0.6f);
                 notify(g_flashlight ? "Flashlight on" : "Flashlight off", NOTE_HINT);
@@ -8562,18 +8601,21 @@ GameResult game_update(const InputState *in, float dt) {
         }
 #endif
         int rotating = physgun_rotating(in); // X and the stick turn the held prop instead
+        g_scoped = G.weapon == WEAPON_CROSSBOW && G.switch_time <= 0.0f && G.use_carry == 0 && !G.player.noclip &&
+                   G.veh < 0 && (in->held & PSP_CTRL_LTRIGGER); // Crossbow scope: hold L
+        float look_scale = g_scoped ? CROSSBOW_SCOPE_LOOK : 1.0f;
 #ifdef PS2
         // DualShock 2: look with the right stick (squared for fine aim near the centre)
         {
             float k = 0.6f + 0.2f * g_settings.look_speed;
             float rx = in->rx * fabsf(in->rx), ry = in->ry * fabsf(in->ry);
-            G.yaw -= LOOK_YAW_SPEED * 1.2f * k * dt * rx;
-            G.pitch -= invert * LOOK_PITCH_SPEED * 1.2f * k * dt * ry;
+            G.yaw -= LOOK_YAW_SPEED * 1.2f * k * look_scale * dt * rx;
+            G.pitch -= invert * LOOK_PITCH_SPEED * 1.2f * k * look_scale * dt * ry;
         }
         (void)look_rate;
 #else
-        G.yaw += LOOK_YAW_SPEED * dt * (look_rate(0, in->held & PSP_CTRL_SQUARE, dt) - look_rate(1, in->held & PSP_CTRL_CIRCLE, dt));
-        G.pitch += invert * LOOK_PITCH_SPEED * dt *
+        G.yaw += LOOK_YAW_SPEED * look_scale * dt * (look_rate(0, in->held & PSP_CTRL_SQUARE, dt) - look_rate(1, in->held & PSP_CTRL_CIRCLE, dt));
+        G.pitch += invert * LOOK_PITCH_SPEED * look_scale * dt *
                    (look_rate(2, in->held & PSP_CTRL_TRIANGLE, dt) - look_rate(3, (in->held & PSP_CTRL_CROSS) && !rotating, dt));
 #endif
         G.pitch = clampf(G.pitch, -89.0f, 89.0f);
@@ -8588,11 +8630,14 @@ GameResult game_update(const InputState *in, float dt) {
             cmd.pitch = G.pitch;
             int holding = G.held >= 0 || G.held_rag >= 0;
     #ifdef PS2
-            // X jumps on the DualShock (and L1, except with the gravity gun or the Camera tool, where L1 is theirs), except with the gravity gun or the Camera tool, where L1 is theirs)
-            cmd.jump = !holding && (in->held & (G.weapon == WEAPON_GRAVGUN || camera_tool_out() ? PSP_CTRL_CROSS
-                                                                                                : PSP_CTRL_LTRIGGER | PSP_CTRL_CROSS));
+            // X jumps on the DualShock (and L1, except with the gravity gun, the Camera tool or the Crossbow scope,
+            // where L1 is theirs)
+            unsigned int jump_btn = PSP_CTRL_CROSS;
+            if (G.weapon != WEAPON_GRAVGUN && !camera_tool_out() && !g_scoped) jump_btn |= PSP_CTRL_LTRIGGER;
+            cmd.jump = !holding && (in->held & jump_btn);
     #else
-            cmd.jump = !holding && !camera_tool_out() && (in->held & PSP_CTRL_LTRIGGER); // the Camera tool's L switches view
+            // The Camera tool's and Crossbow scope's L are theirs (no jumping while scoped)
+            cmd.jump = !holding && !camera_tool_out() && !g_scoped && (in->held & PSP_CTRL_LTRIGGER);
     #endif
             if (!camera_tool_out() || !is_camera(G.cam_view)) G.cam_view = -1; // putting the tool away ends the camera view
             if (G.player.noclip) {
@@ -8624,16 +8669,16 @@ GameResult game_update(const InputState *in, float dt) {
             }
     #endif
             if (next_weapon) {
-                G.weapon = gm_next_weapon(G.weapon); // what a gamemode lets you carry
-                G.reload_left = 0.0f; // switching away cancels a reload
-                G.switch_time = 0.25f;
-                G.wsel_time = 1.5f;
-                G.stage = 0;
+                gm_switch_weapon(gm_next_weapon(G.weapon)); // what a gamemode lets you carry
                 play(G.snd.menu_move, 0.4f);
             }
             // Use key: switch a prop's thrusters and hoverballs, else pick up something light, else use
-            // whatever's there (doors, buttons). Only the host knows which props have thrusters.
-            int use_pressed = !holding && (in->pressed & use_buttons());
+            // whatever's there (doors, buttons). Only the host knows which props have thrusters. A quick tap
+            // with nothing to use picks the previous weapon on release.
+            const unsigned int use_btn = use_buttons();
+            if (in->pressed & use_btn) g_use_tap = 0; // this press decides anew
+            else if (!(in->held & use_btn) && !(in->released & use_btn)) g_use_tap = 0; // a stale tap
+            int use_pressed = !holding && (in->pressed & use_btn);
             Aim use_aim;
             use_aim.body = -1;
             if (use_pressed) use_aim = aim_trace(1500.0f);
@@ -8675,10 +8720,19 @@ GameResult game_update(const InputState *in, float dt) {
             } else if (use_pressed) {
                 vec3 eye = player_eye(&G.player), f = view_forward();
                 if (is_client()) {
+                    if (!ents_usable(&G.map, eye, f)) g_use_tap = 1; // nothing there to use
                     float v[6] = {eye.x, eye.y, eye.z, f.x, f.y, f.z};
                     send_cmd(CMD_USE, -1, 0, 0, v, 6);
                 } else if (!ents_use(&G.map, eye, f) && !script_use(G.my_slot, use_aim.body)) {
+                    if (use_aim.body < 0) g_use_tap = 1; // nothing there: a tap picks the previous weapon
                     play(G.snd.dryfire, 0.3f);
+                }
+            }
+            if (g_use_tap && (in->released & use_btn)) {
+                g_use_tap = 0;
+                if (!holding) {
+                    gm_switch_weapon(gm_prev_weapon(G.weapon));
+                    play(G.snd.menu_move, 0.4f);
                 }
             }
             if (!holding && G.up_undo && is_client()) {
@@ -8738,7 +8792,7 @@ GameResult game_update(const InputState *in, float dt) {
     int nb = build_prop_boxes(boxes, G.held);
     if (G.veh < 0) player_move(&G.player, &G.map, &cmd, boxes, nb, dt); // in a vehicle, it carries you
     // Your body, in third person or seen from a camera (not while driving: it would stand up through the roof)
-    npc_self_set((third_person() || G.cam_view >= 0) && G.veh < 0, player_model(), G.player.origin, G.yaw, dt);
+    npc_self_set((third_person() || G.cam_view >= 0) && G.veh < 0, 0, player_model(), G.player.origin, G.yaw, dt);
     npc_puppet_tint(-1, body_tint(g_settings.player_colour));
     gm_puppet(-1);
 
@@ -9128,6 +9182,15 @@ static int gm_next_weapon(int w) {
     unsigned int mask = gm_carried();
     for (int k = 1; k <= WEAPON_COUNT; k++) {
         int n = (w + k) % WEAPON_COUNT;
+        if (mask & (1u << n)) return n;
+    }
+    return w;
+}
+
+static int gm_prev_weapon(int w) {
+    unsigned int mask = gm_carried();
+    for (int k = 1; k <= WEAPON_COUNT; k++) {
+        int n = (w - k + WEAPON_COUNT) % WEAPON_COUNT;
         if (mask & (1u << n)) return n;
     }
     return w;
@@ -11096,10 +11159,19 @@ static void draw_hud(float fps) {
         ui_rrect(12, 12, 8, 8, 4, 0xF02020E0);
         ui_text_shadow(FONT_BOLD, 26, 9, 0xFFFFFFFF, ALIGN_LEFT, "CAMERA");
         ui_text_shadow(FONT_SMALL, 26, 26, 0xFFE0E0E0, ALIGN_LEFT, "L: Next camera / your view");
-    } else if (g_settings.crosshair && !G.qmenu) {
+    } else if (g_settings.crosshair && !G.qmenu && !g_scoped) {
         // A small dot with a dark rim so it shows on bright and dark backgrounds
         ui_rect(238, 135, 4, 4, 0x80000000);
         ui_rect(239, 136, 2, 2, 0xF0FFFFFF);
+    }
+    if (g_scoped) {
+        // Crossbow scope: black surround and crosshair lines (the health and ammo boxes sit on top)
+        ui_rect(0, 0, 480, 34, 0xFF000000);
+        ui_rect(0, 238, 480, 34, 0xFF000000);
+        ui_rect(0, 34, 110, 204, 0xFF000000);
+        ui_rect(370, 34, 110, 204, 0xFF000000);
+        ui_rect(239, 44, 2, 184, 0xC0000000);
+        ui_rect(120, 135, 240, 2, 0xC0000000);
     }
 
     // Health box, bottom left
@@ -11329,14 +11401,31 @@ static vec3 third_person_camera(vec3 eye) {
     return tr.startsolid ? eye : tr.endpos;
 }
 
+// Dead: look back at your own body from behind and above it. A gamemode's spectate view replaces this.
+static void death_camera(void) {
+    vec3 torso = v3_add(G.player.origin, v3(0, 0, 28));
+    float cy = cosf(G.yaw * DEG2RAD), sy = sinf(G.yaw * DEG2RAD);
+    vec3 want = v3_add(torso, v3(-cy * 100.0f, -sy * 100.0f, 38.0f));
+    Trace tr;
+    cm_trace(&G.map, torso, want, v3(-4, -4, -4), v3(4, 4, 4), MASK_PLAYERSOLID, NULL, 0, &tr);
+    G.cam.pos = tr.startsolid ? v3_add(torso, v3(0, 0, 20)) : tr.endpos;
+    vec3 d = v3_sub(torso, G.cam.pos);
+    float len = fmaxf(v3_len(d), 1.0f);
+    G.cam.yaw = atan2f(d.y, d.x) / DEG2RAD;
+    G.cam.pitch = asinf(clampf(d.z / len, -1.0f, 1.0f)) / DEG2RAD;
+}
+
 void game_render(float fps) {
     gfx_begin_frame(world_sky_color(G.map.info->sky_abgr));
     npc_set_draw_scale(settings_lod_scale()); // Options > LOD distance
     G.cam.pos = player_eye(&G.player);
-    if (G.dead_time > 0.0f) G.cam.pos.z = G.player.origin.z + 10.0f + 50.0f * fmaxf(0.0f, 1.0f - G.dead_time * 2.0f);
-    if (third_person()) G.cam.pos = third_person_camera(G.cam.pos);
-    G.cam.yaw = G.yaw;
-    G.cam.pitch = G.pitch;
+    if (G.dead_time > 0.0f) {
+        death_camera(); // dead: look back at your own body on the ground
+    } else {
+        if (third_person()) G.cam.pos = third_person_camera(G.cam.pos);
+        G.cam.yaw = G.yaw;
+        G.cam.pitch = G.pitch;
+    }
     gm_spectate_camera(); // dead in a gamemode's game: watching someone
     if (is_camera(G.cam_view)) {
         // Looking through a camera prop: from just in front of its lens, along its forward axis
@@ -11346,6 +11435,7 @@ void game_render(float fps) {
         G.cam.yaw = atan2f(f.y, f.x) / DEG2RAD;
         G.cam.pitch = asinf(clampf(f.z, -1.0f, 1.0f)) / DEG2RAD;
     }
+    G.cam.fov_y = g_scoped ? CROSSBOW_SCOPE_FOV : 62.0f;
     G.cam.zfar = view_distance() + 512.0f;
     camera_apply(&G.cam);
     sky_draw(&G.cam);
@@ -11389,7 +11479,7 @@ void game_render(float fps) {
     draw_beams();
     draw_blueprint_ghost();
     draw_blood();
-    if (G.dead_time <= 0.0f && !third_person() && G.cam_view < 0 && G.veh < 0) draw_viewmodel();
+    if (G.dead_time <= 0.0f && !third_person() && G.cam_view < 0 && G.veh < 0 && !g_scoped) draw_viewmodel();
 
     gu_flashlight(0, NULL, NULL); // the menu's background map shouldn't inherit it
 #ifndef PS2

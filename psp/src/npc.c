@@ -1466,9 +1466,12 @@ int npc_puppet_pos(int slot, vec3 *pos, float *yaw) {
     return 1;
 }
 
-void npc_self_set(int active, int type, vec3 pos, float yaw, float dt) {
+void npc_self_set(int active, int dead, int type, vec3 pos, float yaw, float dt) {
     Npc *n = &g_self;
     if (!player_body(n, active, type, pos, yaw)) return;
+    n->state = dead ? ST_DEAD : ST_IDLE; // the draw code falls a dead one over
+    if (dead) n->state_time += dt;
+    else n->state_time = 0.0f;
     // Exactly where the player is (the camera follows it): no smoothing as for network puppets
     vec3 before = n->mover.origin;
     n->mover.origin = pos;

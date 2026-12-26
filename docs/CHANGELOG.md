@@ -9,7 +9,8 @@ another protocol don't show up in Join Game or Online Servers.
 
 | Version | Date | Plays with | In short |
 |---|---|---|---|
-| [2.0.0](#200) | 2026-12-26 | 2.0.0 only (protocol 18) | Precision Building, Blueprint library, Build Together (capture, upload, placement, shared library, permissions, host build download), living worlds and particles, Addon SDK 2.0, King of the Hill |
+| [2.1.0](#210) | 2026-12-26 | 2.0.0 – 2.1.0 (protocol 18) | Crossbow scope, Physics Gun look-down and launch, previous weapon on empty Use, third-person death view |
+| [2.0.0](#200) | 2026-12-26 | 2.0.0 – 2.1.0 | Precision Building, Blueprint library, Build Together (capture, upload, placement, shared library, permissions, host build download), living worlds and particles, Addon SDK 2.0, King of the Hill |
 | [1.19.0](#1190) | 2026-12-24 | 1.12.0 – 1.19.0 | Tool Gun Creator mode, shared low-detail view-model budget, smaller low-detail maps (PMAP v7) |
 | [1.18.0](#1180) | 2026-12-23 | 1.12.0 – 1.18.0 | LZMA-packed data (RPKX), in-place upgrades, and `fitdata` for a playable folder under 128 MB |
 | [1.17.0](#1170) | 2026-12-23 | 1.12.0 – 1.17.0 | Smaller data on the Memory Stick: zlib-packed files, in-place compaction, storage report |
@@ -45,6 +46,17 @@ another protocol don't show up in Join Game or Online Servers.
 | [1.1.0](#110) | before 2026-10-11 | not recorded | Camera tool |
 | [1.0.1](#101) | before 2026-10-11 | not recorded | Ragdoll crash fixes |
 | [1.0.0](#100) | before 2026-10-11 | not recorded | Version label, new options, more ragdolls |
+
+## 2.1.0
+
+- **Crossbow scope:** hold L with the Crossbow to zoom in with a scope overlay and slower look. L no longer
+  jumps with the Crossbow out. R still fires.
+- **Physics Gun:** X alone now looks down while you hold a prop; rotate on every axis starts when you also move
+  the analog stick. Tap L to freeze a prop; hold L to launch it away.
+- **Previous weapon:** a quick tap of D-pad Right with nothing to use in reach selects the previous weapon.
+  Holding D-pad Right still turns on the flashlight.
+- **Death view:** when you die, the view moves behind your own body lying on the ground until you respawn.
+  In a gamemode, watching other players still takes over after a moment. Your corpse is local to your screen.
 
 ## 2.0.0
 

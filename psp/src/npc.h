@@ -90,8 +90,9 @@ void npc_net_set(int i, const NpcNet *in);
 void npcs_animate(float dt);
 // Other players, drawn as their player model (type; -1 or anything without animations: a citizen)
 void npc_puppet_set(int slot, int active, int type, vec3 pos, float yaw, float dt);
-// The local player's own body, for the third-person view: drawn, but not solid and not hit by shots
-void npc_self_set(int active, int type, vec3 pos, float yaw, float dt);
+// The local player's own body (third-person view or corpse): drawn, but not solid and not hit by shots.
+// dead: lying on the ground as the game's corpse
+void npc_self_set(int active, int dead, int type, vec3 pos, float yaw, float dt);
 // A player's character tinted (their Profile colour); slot -1 is the local player's own body
 void npc_puppet_tint(int slot, unsigned int abgr);
 // Gamemodes (Prop Hunt): a player disguised as a prop isn't drawn as their character (game.c draws the
