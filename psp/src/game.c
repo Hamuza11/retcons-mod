@@ -11,6 +11,7 @@
 
 #include "achieve.h"
 #include "audio.h"
+#include "builder.h"
 #include "builds.h"
 #include "camera.h"
 #include "pak.h"
@@ -36,6 +37,9 @@
 
 #define DEG2RAD (3.14159265f / 180.0f)
 #define PI 3.14159265f
+// Particle kinds shared by the Emitter tool, explosions, impacts, weather effects and Lua
+typedef struct { vec3 pos, vel; float life, max_life, size; int effect; } Particle;
+enum { EMIT_SPARKS, EMIT_SMOKE, EMIT_FIRE, EMIT_COUNT };
 
 #ifdef PS2
 // Frame timings for the debug overlay: map, props, npcs (game_render) and update (main.c), in ms
@@ -143,6 +147,7 @@ typedef enum {
     TOOL_FACEPOSER,
     TOOL_FINGERPOSER,
     TOOL_CREATOR,
+    TOOL_BLUEPRINT,
     TOOL_COUNT
 } Tool;
 
@@ -204,7 +209,7 @@ static const char *k_tool_names[TOOL_COUNT] = {"Remover",     "Colour",  "Balloo
                                                "Rope",        "Ball Socket", "Elastic", "No-Collide", "Weight",
                                                "Thruster",    "Hoverball", "Explosive", "Slider",  "Inflator",   "Deflator", "Camera",
                                                "Wheel",       "Winch",     "Hydraulic", "Lamp",    "Light",      "Button",   "Emitter",
-                                               "Face Poser",  "Finger Poser", "Creator"};
+                                               "Face Poser",  "Finger Poser", "Creator", "Blueprint"};
 // GMod-style tool descriptions: what it does, then what the trigger does
 static const char *k_tool_desc[TOOL_COUNT] = {
     "Removes props", "Changes the colour of props", "Ties balloons to props", "Copies and pastes props",
@@ -220,6 +225,7 @@ static const char *k_tool_desc[TOOL_COUNT] = {
     "Places a light in the colour you picked (Use)", "Places a button that switches a contraption",
     "Places an emitter of sparks, smoke or fire (Use)",
     "Changes a ragdoll's expression", "Poses a ragdoll's fingers", "Spawns the prop mapped to Creator mode",
+    "Copies linked props and places them with grid snap",
 };
 static const char *k_tool_help[TOOL_COUNT] = {
     "R: Remove an object", "R: Apply the selected colour", "R: Add a balloon", "R: Copy a prop / paste it",
@@ -236,6 +242,7 @@ static const char *k_tool_help[TOOL_COUNT] = {
     "R: Place an emitter    L: Change effect",
     "R: Pose the face you aim at    L: Next face", "R: Pose the hand you aim at    L: Next pose",
     "R: Spawn the prop    Sq in the spawn menu: Pick it",
+    "R: Copy linked props / place    L: Snap    Sq: Save",
 };
 // The tools panel, grouped like GMod's
 static const struct {
@@ -243,7 +250,7 @@ static const struct {
     Tool tools[8];
     int count;
 } k_tool_groups[] = {
-    {"Construction", {TOOL_BALLOON, TOOL_DUPLICATOR, TOOL_NOCOLLIDE, TOOL_REMOVER, TOOL_WEIGHT, TOOL_CREATOR}, 6},
+    {"Construction", {TOOL_BALLOON, TOOL_DUPLICATOR, TOOL_BLUEPRINT, TOOL_NOCOLLIDE, TOOL_REMOVER, TOOL_WEIGHT, TOOL_CREATOR}, 7},
     {"Constraints", {TOOL_BALLSOCKET, TOOL_ELASTIC, TOOL_HYDRAULIC, TOOL_ROPE, TOOL_SLIDER, TOOL_WELD, TOOL_WINCH}, 7},
     {"Mechanics", {TOOL_BUTTON, TOOL_EMITTER, TOOL_EXPLOSIVE, TOOL_HOVERBALL, TOOL_THRUSTER, TOOL_WHEEL}, 6},
     {"Poser", {TOOL_FACEPOSER, TOOL_FINGERPOSER, TOOL_INFLATOR, TOOL_DEFLATOR}, 4},
@@ -253,7 +260,8 @@ static const struct {
 // The Face Poser's expression and the Finger Poser's hand pose (npc_face_name / npc_hand_name; L changes them)
 static int g_face_sel = 1, g_hand_sel = 1;
 static const char *k_pause_items[] = {"Resume Game", "Options", "Saves", "Screenshot", "Toggle Noclip",
-                                      "Freeze All Props", "Clean Up Props", "Disconnect"};
+                                      "Freeze All Props", "Clean Up Props", "Build Together", "World",
+                                      "Disconnect"};
 // Pause > Screenshot (game_set_screenshot): the next frame is drawn without the pause menu, then saved
 static int (*g_shot)(const char *name, char *out, int out_len);
 static int g_shot_pending;
@@ -365,6 +373,12 @@ enum {
     CMD_RAG_POSE,    // i0 ragdoll, i1 0 its face / 1 left hand / 2 right hand, u the expression or hand pose
     CMD_QUICKCHAT,   // i0 quick chat message: the host puts "name: message" in everyone's chat
     CMD_GESTURE,     // i0 quick chat gesture (npc_gesture_name): everyone sees this player's character do it
+    CMD_BLUEPRINT_CAPTURE, // i0 body aimed at, f0 the yaw to build the copy in; host replies with PK_BLUEPRINT
+    CMD_BLUEPRINT_CHUNK,   // i0 transfer id (0: this player's latest copy), i1 chunk number
+    CMD_BLUEPRINT_PLACE,   // i0 transfer id, f: origin[3], yaw (host places its cached copy for this player)
+    CMD_BLUEPRINT_SHARES,  // i0 unused: ask the host for its shared blueprint list
+    CMD_BLUEPRINT_GET,     // i0 shared blueprint id: copy it to this player's cache and send chunk 0
+    CMD_BUILD_DOWNLOAD,    // i0 unused: host captures the whole world build and sends it to save locally
 };
 #define MAX_OUTQ 8
 
@@ -401,6 +415,13 @@ typedef struct {
     uint16_t last_cmd;
     int undo[UNDO_MAX];
     int undo_count;
+    uint32_t bp_id;  // host: this player's cached Blueprint copy (0: none)
+    uint32_t bp_len; // host: its Build text size in bytes
+    // Host: an upload in progress from this player (chunks arrive in PK_BLUEPRINT_UP)
+    uint32_t up_id;    // the client's upload id
+    uint32_t up_total; // expected Build text bytes
+    uint32_t up_next;  // next chunk expected; up_count + 1: done, answer repeats with DONE
+    uint16_t up_count; // total chunks
 } Peer;
 
 static struct {
@@ -513,6 +534,8 @@ static struct {
     int pause_sel;
     int pause_options;
     int pause_saves; // Pause > Saves is open
+    int pause_bp;    // Pause > Build Together is open
+    int pause_world; // Pause > World is open
     float select_time; // how long Select has been held
     int select_fired;  // the hold already toggled noclip
     // Notifications, newest first
@@ -705,7 +728,6 @@ static int is_client(void) {
 static int god_mode(void) {
     return gm_sandbox() && (is_client() ? G.server_god : g_settings.god_mode);
 }
-static void send_cmd(int kind, int i0, int i1, uint32_t u, const float *f, int nf);
 static int prop_named(const char *name);
 static void vehicle_enter(int body);
 static void recent_add(int item);
@@ -855,9 +877,135 @@ static void test_use_item(void);
 static void stop_charging(int sound);
 static void save_build(const char *name);
 static Build g_build;
+static Build g_net_build; // temporary Build for network capture/placement (one operation at a time)
 static int build_capture(Build *bd);
+static int build_capture_linked(Build *bd, int start);
+static int build_capture_linked_at(Build *bd, int start, float yaw);
 static int load_build(const char *name, int in_place);
 static void cleanup_props(void);
+static int send_cmd(int kind, int i0, int i1, uint32_t u, const float *f, int nf);
+static void bp_client_abort(void);
+static void bp_client_upload_abort(void);
+static void bp_client_capture_request(int body);
+static void bp_client_place_request(vec3 origin, float yaw);
+static void blueprint_upload_saved(const char *name);
+static void blueprint_download_build(void);
+static void bp_host_clear(int slot);
+static void bp_host_clear_all(void);
+static uint32_t g_bp_seq; // host: numbers blueprint transfers so stale chunks can be ignored
+static int bp_can_client(int slot);
+static int is_bp_cmd(int kind);
+static void bp_host_send_chunk(int slot, int chunk);
+static void bp_host_send_shares(int slot);
+static void bp_host_get_shared(int slot, uint32_t share_id);
+static void bp_share_clear(void);
+static void bp_share_add(const char *src, const Build *bd, const char *who);
+static void bp_client_request_shares(void);
+static void bp_client_request_shared(uint32_t id);
+static void bp_menu_update(const InputState *in);
+static void bp_menu_draw(float x, float y, float w, float h);
+static void bp_client_list_tick(float dt);
+static void blueprint_ready_notify(const Build *bd);
+static void blueprint_select_tool(void);
+static void blueprint_activate(const Build *bd, uint32_t net_id);
+
+// Build Together blueprint sharing: Blueprints travel as the same Build text files used in data/saves,
+// pulled one chunk at a time over UDP. Each client's last capture is cached on the host by its slot.
+#define BP_CHUNK 1024            // text bytes in one PK_BLUEPRINT packet
+#define BP_NET_MAX 131072        // largest accepted Build text (128 KB)
+#define BP_RETRY 0.6f            // seconds before the client asks for a chunk again
+#define BP_TIMEOUT 12.0f         // seconds without progress before the client gives up
+#define BP_FLAG_ERROR 1          // PK_BLUEPRINT data is an error message
+#define BP_FLAG_NOTICE 2         // PK_BLUEPRINT data is a hint/result message
+#define BP_FLAG_UPLOAD_ACK 4     // PK_BLUEPRINT: the host accepted upload chunk `index` of upload `id`
+#define BP_FLAG_UPLOAD_DONE 8    // PK_BLUEPRINT: upload `id` is cached; `total` is its host placement id
+#define BP_FLAG_SHARES 16        // PK_BLUEPRINT: data holds BpShareEntry records (the host's shared list)
+#define BP_RECV_PATH "data/bp_recv.tmp"
+#define BP_SHARE_MAX 8           // host's shared blueprint library slots
+#define BP_SHARE_NAME 24         // bytes in a shared blueprint's label
+#define BP_PLACE_MAX 100         // most props one client blueprint placement may make
+#define BP_PLACE_COOLDOWN 0.5f   // seconds between a client's placements
+#define BP_UPLOAD_COOLDOWN 2.0f  // seconds between a client's uploads
+// Pause > Build Together: who may use client blueprints (the host sets this)
+enum { BP_ACCESS_ALL, BP_ACCESS_LIST, BP_ACCESS_NONE, BP_ACCESS_COUNT };
+// One shared blueprint in the host's library, and one row in the list sent to clients
+typedef struct {
+    uint32_t id;    // library entry id (not the placement transfer id)
+    uint32_t bytes; // canonical Build text size
+    uint16_t props;
+    uint16_t pad;
+    char name[BP_SHARE_NAME];
+} BpShareEntry;
+static BpShareEntry g_bp_shares[BP_SHARE_MAX]; // host: the library; client: the last list received
+static int g_bp_share_n;      // entries in g_bp_shares
+static int g_bp_share_next;   // host: next slot to replace
+static uint32_t g_bp_share_seq; // host: numbers shared entries
+static int g_bp_access = BP_ACCESS_ALL; // host: BP_ACCESS_*
+static unsigned char g_bp_allowed[NET_MAX_PLAYERS]; // host: chosen-player allow list (default allowed)
+static float g_bp_place_cool[NET_MAX_PLAYERS]; // host: placement cooldown per client slot
+static float g_bp_up_cool[NET_MAX_PLAYERS];     // host: upload start cooldown per client slot
+static int g_bp_list_loaded;  // client: the host's shared list has arrived
+static int g_bp_list_pending; // client: a list request is waiting for an answer
+static float g_bp_list_wait;  // client: seconds since the last list request
+static int g_bp_list_tries;   // client: requests sent for the current list
+static int g_bp_sel;          // Pause > Build Together cursor
+
+// --- Living worlds: day cycle and weather ----------------------------------------------------------
+enum { WORLD_WEATHER_CLEAR, WORLD_WEATHER_RAIN, WORLD_WEATHER_STORM, WORLD_WEATHER_SNOW, WORLD_WEATHER_COUNT };
+enum { WORLD_TIME_DAY, WORLD_TIME_SUNSET, WORLD_TIME_NIGHT, WORLD_TIME_AUTO, WORLD_TIME_COUNT };
+static const char *const k_world_time_names[WORLD_TIME_COUNT] = {"Day", "Sunset", "Night", "Auto cycle"};
+static const char *const k_world_weather_names[WORLD_WEATHER_COUNT] = {"Clear", "Rain", "Storm", "Snow"};
+static struct {
+    float hour;      // 0..24
+    int cycle;       // 1: hour advances (24 game hours in 8 minutes)
+    int weather;     // WORLD_WEATHER_*
+    float flash;     // lightning flash left, seconds
+    float next_flash; // until the next lightning flash in a storm
+} g_world = {12.0f, 0, WORLD_WEATHER_CLEAR, 0.0f, 3.0f};
+static float g_world_send_timer; // host: next PK_WORLD broadcast
+static int g_world_sel;          // Pause > World cursor
+#define MAX_WX 64
+static struct {
+    vec3 pos, vel;
+    float life;
+} g_wx[MAX_WX];
+static void world_tick(float dt);
+static void weather_tick(float dt);
+static void weather_clear_particles(void);
+static void world_set_preset(int p);
+static void world_draw_overlay(void);
+static void draw_weather(void);
+static void world_send_all(void);
+static void fx_burst(int effect, vec3 pos, int count, float speed, float life, float size);
+static void world_menu_update(const InputState *in);
+static void world_menu_draw(float x, float y, float w, float h);
+
+// The Blueprint tool's captured group (kept in g_build) and its placement state
+static struct {
+    int active;
+    float yaw_offset; // degrees added to the way you face
+    float lift;       // extra height above the aim point
+    uint32_t net_id;  // host transfer id for a client copy, 0 for a local capture
+} g_bp;
+// Client side of a host blueprint transfer (one at a time)
+static struct {
+    int active;
+    uint32_t id, total; // filled in from the first chunk
+    uint16_t count, next; // total chunks, next chunk to request
+    float wait;           // seconds since the last request
+    float elapsed;        // seconds since the last chunk arrived (or the start)
+    int save_local;       // client: save the finished Build to data/saves instead of previewing it
+    FILE *file;           // BP_RECV_PATH while chunks arrive
+} g_bp_xfer;
+// Client side of a saved-blueprint upload to the host (one at a time)
+static struct {
+    int active;
+    FILE *file; // the saved Build text, open while chunks go out
+    uint32_t id, total;        // our upload id, and the file size in bytes
+    uint16_t count, next;      // total chunks, next chunk to send
+    float wait, elapsed;       // seconds since the last send, seconds since progress
+} g_bp_up;
+static uint32_t g_bp_up_seq; // client: numbers uploads so old answers are ignored
 
 static void load_shared(void) {
     if (G.props_loaded) return;
@@ -1221,6 +1369,29 @@ int game_start(const char *map_name, char *err, int err_len) {
     G.paused = 0;
     memset(&g_qc, 0, sizeof(g_qc)); // no quick chat wheel left open from the last game
     G.dupe_model = -1;
+    memset(&g_bp, 0, sizeof(g_bp));
+    bp_client_abort();
+    bp_client_upload_abort();
+    remove(BP_RECV_PATH); // a receive file left by a crash
+    bp_host_clear_all();
+    bp_share_clear();
+    memset(g_bp_allowed, 1, sizeof(g_bp_allowed));
+    g_bp_access = BP_ACCESS_ALL;
+    memset(g_bp_place_cool, 0, sizeof(g_bp_place_cool));
+    memset(g_bp_up_cool, 0, sizeof(g_bp_up_cool));
+    G.pause_bp = 0;
+    g_bp_sel = 0;
+    g_bp_list_loaded = 0;
+    g_bp_list_pending = 0;
+    g_world.hour = 12.0f;
+    g_world.cycle = 0;
+    g_world.weather = WORLD_WEATHER_CLEAR;
+    g_world.flash = 0.0f;
+    g_world.next_flash = 3.0f;
+    g_world_send_timer = 0.0f;
+    weather_clear_particles();
+    G.pause_world = 0;
+    g_world_sel = 0;
     G.stage = 0;
     memset(G.notes, 0, sizeof(G.notes));
     G.was_on_ground = 1;
@@ -1299,8 +1470,13 @@ static void later_update(float dt) {
     }
 }
 
+static void blueprint_save_library(void); // dev command below runs before its body is defined
+static void blueprint_test_tool(int body);
+static void blueprint_test_cancel(void);
+static void blueprint_test_status(const char *name);
 void game_command(const char *line) {
     int i, j;
+    char nm[32];
     float x, y, z, yaw;
     if (sscanf(line, "after %f %n", &x, &i) == 1 && i > 0) {
         for (int k = 0; k < MAX_LATER; k++) {
@@ -1341,7 +1517,43 @@ void game_command(const char *line) {
     } else if (strncmp(line, "pause saves", 11) == 0) { // Pause > Saves
         G.paused = 1;
         G.pause_saves = 1;
-        saves_open(G.map_name);
+        if (is_client()) saves_open_upload(G.map_name);
+        else saves_open(G.map_name);
+    } else if (strncmp(line, "pause bp", 8) == 0) { // Pause > Build Together
+        G.paused = 1;
+        G.pause_bp = 1;
+        g_bp_sel = 0;
+        if (is_client()) bp_client_request_shares();
+    } else if (sscanf(line, "world time %d", &i) == 1) { // host/single: World time preset (0 day, 1 sunset, 2 night, 3 auto)
+        world_set_preset(i);
+        g_world_send_timer = 0.0f;
+    } else if (sscanf(line, "world hour %f", &x) == 1) { // host/single: exact hour 0..24 (stops the cycle)
+        g_world.cycle = 0;
+        g_world.hour = fmodf(x, 24.0f);
+        if (g_world.hour < 0.0f) g_world.hour += 24.0f;
+        g_world_send_timer = 0.0f;
+    } else if (sscanf(line, "world weather %d", &i) == 1) { // host/single: weather 0 clear, 1 rain, 2 storm, 3 snow
+        weather_clear_particles();
+        g_world.weather = ((i % WORLD_WEATHER_COUNT) + WORLD_WEATHER_COUNT) % WORLD_WEATHER_COUNT;
+        g_world_send_timer = 0.0f;
+    } else if (sscanf(line, "worldweather %15s", nm) == 1) { // worldweather NAME
+        game_world_set_weather(nm);
+    } else if (strncmp(line, "worldstatus ", 12) == 0) { // write world state for tests
+        char path[64];
+        snprintf(path, sizeof(path), "data/%.31s.txt", line + 12);
+        FILE *wf = fopen(path, "w");
+        if (wf) {
+            fprintf(wf, "hour=%.2f cycle=%d weather=%d\n", g_world.hour, g_world.cycle, g_world.weather);
+            fclose(wf);
+        }
+    } else if (sscanf(line, "bpaccess %d", &i) == 1) { // host: client blueprint access (BP_ACCESS_*)
+        g_bp_access = ((i % BP_ACCESS_COUNT) + BP_ACCESS_COUNT) % BP_ACCESS_COUNT;
+    } else if (sscanf(line, "bpallow %d %d", &i, &j) == 2) { // host: allow/block client slot for BP_ACCESS_LIST
+        if (i > 0 && i < NET_MAX_PLAYERS) g_bp_allowed[i] = j != 0;
+    } else if (strncmp(line, "bpshares", 8) == 0) { // client: ask the host for its shared blueprint list
+        bp_client_request_shares();
+    } else if (sscanf(line, "bptake %d", &i) == 1) { // client: preview shared blueprint i of the received list
+        if (i >= 0 && i < g_bp_share_n) bp_client_request_shared(g_bp_shares[i].id);
     } else if (strncmp(line, "pause", 5) == 0) {
         G.paused = 1;
     } else if (strncmp(line, "autosave ", 9) == 0) { // autosave NAME: savebuild, but quiet with nothing to save
@@ -1364,6 +1576,16 @@ void game_command(const char *line) {
         snprintf(nm, sizeof(nm), "%s", line + (here ? 9 : 10));
         nm[strcspn(nm, "\r\n")] = 0;
         load_build(nm, here);
+    } else if (strncmp(line, "bpsave", 6) == 0) { // save the active Blueprint tool copy to the library
+        blueprint_save_library();
+    } else if (strncmp(line, "bpdownload", 10) == 0) { // client: download the host's current build to data/saves
+        blueprint_download_build();
+    } else if (sscanf(line, "bptool %d", &i) == 1) { // Blueprint tool's R at body i, or at the origin to place
+        blueprint_test_tool(i);
+    } else if (strncmp(line, "bpcancel", 8) == 0) {
+        blueprint_test_cancel();
+    } else if (sscanf(line, "bpstatus %31s", nm) == 1) { // write Blueprint/network state for tests
+        blueprint_test_status(nm);
     } else if (strncmp(line, "cleanup", 7) == 0) {
         cleanup_props();
     } else if (sscanf(line, "tool %d", &i) == 1) {
@@ -1579,6 +1801,11 @@ typedef struct {
     int hit_world;
 } Aim;
 
+static void blueprint_tool_fire(const Aim *a, const Body *b);
+static void blueprint_cancel(void);
+static void blueprint_preview_input(const InputState **in, float dt);
+static void draw_blueprint_ghost(void);
+
 static Aim aim_trace(float range) {
     Aim a;
     vec3 eye = player_eye(&G.player), f = view_forward();
@@ -1667,6 +1894,10 @@ static void show_explosion(vec3 c) {
     G.blast_pos = c;
     G.blast_time = 0.35f;
     play_at(G.snd.explode, c, 1.0f);
+    // New 2.0 particles: a fireball, a rolling smoke puff and a spray of sparks
+    fx_burst(EMIT_FIRE, c, 8, 130.0f, 0.5f, 8.0f);
+    fx_burst(EMIT_SMOKE, c, 8, 70.0f, 1.8f, 8.0f);
+    fx_burst(EMIT_SPARKS, c, 12, 320.0f, 0.6f, 1.5f);
 }
 
 static int break_group(const Body *b);
@@ -1730,7 +1961,6 @@ static int body_valid(int i);
 // Each sits on a prop (its own model, welded to what it was put on, or frozen in place on the world).
 // The host owns them and sends them to clients (PK_DEVICES); everyone draws their light and particles.
 enum { DEV_LAMP = 1, DEV_LIGHT, DEV_BUTTON, DEV_EMITTER };
-enum { EMIT_SPARKS, EMIT_SMOKE, EMIT_FIRE, EMIT_COUNT };
 static const char *const k_emit_names[EMIT_COUNT] = {"Sparks", "Smoke", "Fire"};
 #define MAX_DEVICES 24
 #define LAMP_RANGE 900.0f
@@ -1750,11 +1980,6 @@ static Device g_dev[MAX_DEVICES];
 static int g_emit_effect; // the Emitter tool's effect (L changes it)
 
 #define MAX_PARTICLES 160
-typedef struct {
-    vec3 pos, vel;
-    float life, max_life, size;
-    int effect;
-} Particle;
 static Particle g_parts[MAX_PARTICLES];
 
 static void devices_clear(void) {
@@ -2617,6 +2842,9 @@ static void toolgun_fire(void) {
         spawn_from_menu(model);
         break;
     }
+    case TOOL_BLUEPRINT:
+        blueprint_tool_fire(&a, b);
+        break;
     case TOOL_FINGERPOSER: {
         float d = 0.0f;
         int h = a.rag >= 0 ? npc_ragdoll_nearest_hand(a.rag, a.point, &d) : -1;
@@ -2668,7 +2896,8 @@ static void toolgun_fire(void) {
         } else if (b) {
             toast("Map props can't be copied");
         } else if (G.dupe_model >= 0 && a.hit_world) {
-            spawn_prop(G.dupe_model, a.point, a.normal, q_mul(yaw_quat(G.yaw), G.dupe_rot), G.dupe_tint);
+            vec3 at = builder_snap_point(a.point, settings_grid_size());
+            spawn_prop(G.dupe_model, at, a.normal, q_mul(yaw_quat(G.yaw), G.dupe_rot), G.dupe_tint);
         }
         break;
     case TOOL_WELD:
@@ -3381,6 +3610,10 @@ static int fire_bullet(vec3 eye, vec3 dir, const WeaponStats *ws, int world, int
     vec3 hit = v3_mad(eye, dir, best);
     *end = hit;
     int melee = ws->clip == 0;
+    if (!melee && (kind == 1 || kind == 2)) {
+        fx_burst(EMIT_SPARKS, hit, 4, 170.0f, 0.35f, 1.2f);
+        fx_burst(EMIT_SMOKE, hit, 2, 24.0f, 0.7f, 2.2f);
+    }
     if (kind >= 3) blood_spray(hit, dir, melee ? 5 : 8);
     if (kind == 2 && world && break_group(&G.phys.bodies[idx])) {
         break_body(idx); // a shot or a crowbar hit breaks it outright
@@ -3450,7 +3683,11 @@ static int shoot(int weapon, vec3 eye, vec3 f, uint32_t seed, int world, int eff
         vec3 end;
         int kind = fire_bullet(eye, d, ws, world, p == 0, &end);
         if (p == 0) first = kind;
-        if (effects && ws->clip) add_tracer(gun_muzzle(), end);
+        if (effects && ws->clip) {
+            vec3 m = gun_muzzle();
+            add_tracer(m, end);
+            if (p == 0) fx_burst(EMIT_SMOKE, m, 1, 14.0f, 0.45f, 1.3f);
+        }
     }
     return first;
 }
@@ -4640,6 +4877,7 @@ static void cleanup_props(void) {
     release_unused_extras();
     G.undo_count = 0;
     for (int s = 0; s < NET_MAX_PLAYERS; s++) G.peers[s].undo_count = 0;
+    blueprint_cancel();
     notify("Cleaned up all props", NOTE_CLEANUP);
 }
 
@@ -4670,17 +4908,21 @@ static int model_by_name(const char *name, const char *cat) {
     return any;
 }
 
-// Everything players spawned (not the map's own props or broken pieces), from the middle of its
-// floor and turned so the way you face is the build's forward. Returns how many props.
-static int build_capture(Build *bd) {
+// Captures props into a build: all spawned props when linked_start < 0, or the contraption connected
+// to linked_start. Positions are relative to the middle of the group's floor, turned to face the way
+// you look. Returns how many props.
+static int build_capture_impl(Build *bd, int linked_start, float yaw) {
     memset(bd, 0, sizeof(*bd));
     snprintf(bd->map, sizeof(bd->map), "%s", G.map_name);
+    unsigned char linked[MAX_BODIES];
+    if (linked_start >= 0 && !builder_collect_linked(linked_start, G.phys.bodies, G.phys.joints, linked)) return 0;
     int idx[MAX_BODIES];
     vec3 lo = v3(1e9f, 1e9f, 1e9f), hi = v3(-1e9f, -1e9f, -1e9f);
     for (int i = 0; i < MAX_BODIES; i++) {
         const Body *b = &G.phys.bodies[i];
         idx[i] = -1;
         if (!b->active || b->lib != 0 || b->life > 0.0f || bd->num_props >= BUILD_MAX_PROPS) continue;
+        if (linked_start >= 0 && !linked[i]) continue;
         idx[i] = bd->num_props++;
         vec3 mn, mx;
         phys_body_aabb(b, &mn, &mx);
@@ -4689,8 +4931,8 @@ static int build_capture(Build *bd) {
     }
     if (bd->num_props == 0) return 0;
     bd->origin = v3((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, lo.z);
-    bd->yaw = G.yaw;
-    quat inv = yaw_quat(-G.yaw);
+    bd->yaw = yaw;
+    quat inv = yaw_quat(-yaw);
     for (int i = 0; i < MAX_BODIES; i++) {
         if (idx[i] < 0) continue;
         const Body *b = &G.phys.bodies[i];
@@ -4740,6 +4982,18 @@ static int build_capture(Build *bd) {
         o->target = body_valid(v->target) ? idx[v->target] : -1;
     }
     return bd->num_props;
+}
+
+static int build_capture(Build *bd) {
+    return build_capture_impl(bd, -1, G.yaw);
+}
+
+static int build_capture_linked(Build *bd, int start) {
+    return build_capture_impl(bd, start, G.yaw);
+}
+
+static int build_capture_linked_at(Build *bd, int start, float yaw) {
+    return build_capture_impl(bd, start, yaw);
 }
 
 // Spawns a build with its floor's middle at origin, its forward turned to yaw. Returns how many props
@@ -4832,6 +5086,252 @@ static int build_place(const Build *bd, vec3 origin, float yaw, char *msg, int m
     return made;
 }
 
+// --- Precision building: the Blueprint tool (2.0) --------------------------------------------------
+
+static const char *grid_label(void) {
+    static const char *const names[BUILDER_SNAP_COUNT] = {"Off", "8", "16", "32", "64"};
+    int i = g_settings.grid_snap;
+    return names[i >= 0 && i < BUILDER_SNAP_COUNT ? i : 2];
+}
+
+static void blueprint_cancel(void) {
+    g_bp.active = 0;
+    g_bp.yaw_offset = 0.0f;
+    g_bp.lift = 0.0f;
+    g_bp.net_id = 0;
+    bp_client_abort();
+    bp_client_upload_abort();
+}
+
+static void blueprint_ready_notify(const Build *bd) {
+    char msg[64];
+    if (bd->num_joints > 0) {
+        snprintf(msg, sizeof(msg), "Blueprint: %d props, %d links. R: place", bd->num_props, bd->num_joints);
+    } else {
+        snprintf(msg, sizeof(msg), "Blueprint: %d prop%s. R: place", bd->num_props, bd->num_props == 1 ? "" : "s");
+    }
+    notify(msg, NOTE_HINT);
+}
+
+// Make a finished copy the active preview, with its host transfer id (0 for a local copy)
+static void blueprint_activate(const Build *bd, uint32_t net_id) {
+    g_bp.active = 1;
+    g_bp.yaw_offset = 0.0f;
+    g_bp.lift = 0.0f;
+    g_bp.net_id = net_id;
+    blueprint_ready_notify(bd);
+    play(G.snd.spawn, 0.6f);
+}
+
+// Put the Tool Gun's Blueprint tool in hand (from the shared list, an upload or a download)
+static void blueprint_select_tool(void) {
+    G.tool = TOOL_BLUEPRINT;
+    G.stage = 0;
+    if (G.weapon != WEAPON_TOOLGUN) G.switch_time = 0.25f;
+    G.weapon = WEAPON_TOOLGUN;
+    G.wsel_time = 1.5f;
+    physgun_release(1);
+}
+
+// The aim point, lifted by the player's Up/Down offset, then snapped to the grid.
+static vec3 blueprint_place_origin(vec3 hit) {
+    vec3 p = v3(hit.x, hit.y, hit.z + g_bp.lift);
+    return builder_snap_point(p, settings_grid_size());
+}
+
+static void blueprint_tool_fire(const Aim *a, const Body *b) {
+    if (!g_bp.active) {
+        if (!b || b->lib != 0) {
+            notify("Aim at a spawned prop (map props stay out)", NOTE_ERROR);
+            return;
+        }
+        if (is_client()) {
+            if (g_bp_up.active) {
+                notify("Uploading blueprint to host...", NOTE_HINT);
+                return;
+            }
+            if (g_bp_xfer.active) {
+                notify("Getting blueprint from host...", NOTE_HINT);
+                return;
+            }
+            bp_client_capture_request(a->body);
+            return;
+        }
+        int n = build_capture_linked(&g_build, a->body);
+        if (n <= 0) {
+            notify("Nothing linked to copy", NOTE_ERROR);
+            return;
+        }
+        g_bp.active = 1;
+        g_bp.yaw_offset = 0.0f;
+        g_bp.lift = 0.0f;
+        g_bp.net_id = 0;
+        if (G.role == ROLE_HOST) bp_share_add(NULL, &g_build, net_nickname()); // clients may take it too
+        blueprint_ready_notify(&g_build);
+        return;
+    }
+    if (!a->hit_world && a->body < 0) {
+        notify("Aim at a surface or prop to place it", NOTE_ERROR);
+        return;
+    }
+    vec3 at = blueprint_place_origin(a->point);
+    float yaw = G.yaw + g_bp.yaw_offset;
+    if (is_client()) {
+        bp_client_place_request(at, yaw);
+        return;
+    }
+    char msg[64];
+    int made = build_place(&g_build, at, yaw, msg, sizeof(msg));
+    notify(msg, made ? NOTE_HINT : NOTE_ERROR);
+    if (made) play(G.snd.spawn, 0.6f);
+}
+
+static void blueprint_save_library(void) {
+    if (!g_bp.active || g_build.num_props == 0) return;
+    char name[BUILD_NAME_LEN], msg[64];
+    build_next_free_name("Blueprint", name, sizeof(name));
+    if (build_write(name, &g_build) != 0) {
+        notify("Couldn't save blueprint (is the memory stick full?)", NOTE_ERROR);
+        return;
+    }
+    snprintf(msg, sizeof(msg), "Saved %s (%d prop%s)", name, g_build.num_props, g_build.num_props == 1 ? "" : "s");
+    notify(msg, NOTE_HINT);
+    play(G.snd.weld, 0.6f);
+}
+
+// Test commands: act like the Blueprint tool's R on body i, cancel, or write the state to a file
+static void blueprint_test_tool(int body) {
+    Aim a;
+    memset(&a, 0, sizeof(a));
+    a.rag = a.npc = -1;
+    a.body = body;
+    const Body *b = NULL;
+    if (body >= 0 && body < MAX_BODIES && G.phys.bodies[body].active) {
+        b = &G.phys.bodies[body];
+        a.point = b->pos;
+        a.dist = 32.0f;
+    } else {
+        a.body = -1;
+    }
+    if (g_bp.active) {
+        // Ready to place: use the floor at the map origin
+        a.body = -1;
+        b = NULL;
+        a.hit_world = 1;
+        a.point = v3(0, 0, 0);
+    }
+    blueprint_tool_fire(&a, b);
+}
+
+static void blueprint_test_cancel(void) {
+    blueprint_cancel();
+}
+
+static void blueprint_test_status(const char *name) {
+    char path[64];
+    snprintf(path, sizeof(path), "data/%s.txt", name);
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    int bodies = 0, owned = 0, owned1 = 0, peers = 0;
+    for (int i = 0; i < MAX_BODIES; i++) {
+        if (!G.phys.bodies[i].active || G.phys.bodies[i].lib != 0) continue;
+        bodies++;
+        if (G.body_owner[i] == G.my_slot) owned++;
+        if (G.body_owner[i] == 1) owned1++;
+    }
+    for (int s = 1; s < NET_MAX_PLAYERS; s++) peers += G.peers[s].active;
+    char note[64];
+    snprintf(note, sizeof(note), "%s", G.notes[0].text);
+    note[strcspn(note, "\r\n")] = 0;
+    fprintf(f, "role=%d slot=%d bp_active=%d bp_net=%u xfer=%d bodies=%d owned=%d owned1=%d peers=%d access=%d shares=%d note=%s\n",
+            (int)G.role, G.my_slot, g_bp.active, (unsigned)g_bp.net_id, g_bp_xfer.active, bodies, owned, owned1, peers,
+            g_bp_access, g_bp_share_n, note);
+    fclose(f);
+}
+
+// While a blueprint is ready to place: D-pad rotates and lifts it, L changes snap, Square saves it,
+// Circle cancels, and the buttons that normally look or jump are held back.
+static void blueprint_preview_input(const InputState **in, float dt) {
+    (void)dt;
+    if (!g_bp.active) {
+        if (is_client() && g_bp_up.active) {
+            if (G.weapon != WEAPON_TOOLGUN || G.tool != TOOL_BLUEPRINT) {
+                bp_client_upload_abort();
+                return;
+            }
+            const InputState *orig = *in;
+            if (orig->pressed & PSP_CTRL_CIRCLE) {
+                bp_client_upload_abort();
+                notify("Blueprint upload cancelled", NOTE_HINT);
+                play(G.snd.menu_move, 0.4f);
+                static InputState up_in;
+                up_in = *orig;
+                up_in.held &= ~PSP_CTRL_CIRCLE;
+                up_in.pressed &= ~PSP_CTRL_CIRCLE;
+                up_in.released &= ~PSP_CTRL_CIRCLE;
+                *in = &up_in;
+            }
+            return;
+        }
+        if (!is_client() || !g_bp_xfer.active) return;
+        if (G.weapon != WEAPON_TOOLGUN || G.tool != TOOL_BLUEPRINT) {
+            bp_client_abort();
+            return;
+        }
+        const InputState *orig = *in;
+        if (orig->pressed & PSP_CTRL_CIRCLE) {
+            bp_client_abort();
+            notify("Blueprint cancelled", NOTE_HINT);
+            play(G.snd.menu_move, 0.4f);
+            static InputState wait_in;
+            wait_in = *orig;
+            wait_in.held &= ~PSP_CTRL_CIRCLE;
+            wait_in.pressed &= ~PSP_CTRL_CIRCLE;
+            wait_in.released &= ~PSP_CTRL_CIRCLE;
+            *in = &wait_in;
+        }
+        return;
+    }
+    if (G.weapon != WEAPON_TOOLGUN || G.tool != TOOL_BLUEPRINT) {
+        blueprint_cancel();
+        return;
+    }
+    const InputState *orig = *in;
+    float step = settings_grid_size() > 0.0f ? settings_grid_size() : 8.0f;
+    if (orig->pressed & PSP_CTRL_CIRCLE) {
+        blueprint_cancel();
+        notify("Blueprint cancelled", NOTE_HINT);
+        play(G.snd.menu_move, 0.4f);
+    } else {
+        if (orig->pressed & PSP_CTRL_LEFT) g_bp.yaw_offset -= 15.0f;
+        if (orig->pressed & PSP_CTRL_RIGHT) g_bp.yaw_offset += 15.0f;
+        if (g_bp.yaw_offset >= 360.0f) g_bp.yaw_offset -= 360.0f;
+        if (g_bp.yaw_offset <= -360.0f) g_bp.yaw_offset += 360.0f;
+        if (orig->pressed & PSP_CTRL_UP) g_bp.lift += step;
+        if (orig->pressed & PSP_CTRL_DOWN) {
+            g_bp.lift -= step;
+            if (g_bp.lift < 0.0f) g_bp.lift = 0.0f;
+        }
+        if (orig->pressed & PSP_CTRL_LTRIGGER) {
+            g_settings.grid_snap = (g_settings.grid_snap + 1) % BUILDER_SNAP_COUNT;
+            settings_save();
+            char msg[32];
+            snprintf(msg, sizeof(msg), "Grid snap: %s", grid_label());
+            notify(msg, NOTE_HINT);
+            play(G.snd.menu_move, 0.5f);
+        }
+        if (orig->pressed & PSP_CTRL_SQUARE) blueprint_save_library();
+    }
+    static InputState bp_in;
+    bp_in = *orig;
+    const unsigned int mine = PSP_CTRL_LEFT | PSP_CTRL_RIGHT | PSP_CTRL_UP | PSP_CTRL_DOWN | PSP_CTRL_LTRIGGER |
+                              PSP_CTRL_SQUARE | PSP_CTRL_CIRCLE;
+    bp_in.held &= ~mine;
+    bp_in.pressed &= ~mine;
+    bp_in.released &= ~mine;
+    *in = &bp_in;
+}
+
 // Where a build goes when loaded "where you look": on the floor there, far enough out not to land on you
 static vec3 build_drop_point(const Build *bd) {
     float radius = 0.0f;
@@ -4873,6 +5373,7 @@ static void save_build(const char *name) {
 }
 
 static int load_build(const char *name, int in_place) {
+    blueprint_cancel();
     char msg[48];
     if (build_read(name, &g_build) != 0) {
         notify("Couldn't read that save", NOTE_ERROR);
@@ -4895,6 +5396,14 @@ static void saves_page(const InputState *in) {
     } else if (r == SAVES_SAVE) {
         save_build(name);
         saves_refresh();
+    } else if (r == SAVES_UPLOAD) {
+        G.pause_saves = 0;
+        G.paused = 0;
+        blueprint_upload_saved(name);
+    } else if (r == SAVES_DOWNLOAD) {
+        G.pause_saves = 0;
+        G.paused = 0;
+        blueprint_download_build();
     } else if (r == SAVES_LOAD_AIM || r == SAVES_LOAD_IN_PLACE) {
         if (load_build(name, r == SAVES_LOAD_IN_PLACE)) {
             G.pause_saves = 0;
@@ -4903,11 +5412,187 @@ static void saves_page(const InputState *in) {
     }
 }
 
+// Pause > Build Together: host sets client blueprint access; clients pick a shared blueprint
+static void bp_menu_update(const InputState *in) {
+    if (in->pressed & (PSP_CTRL_CIRCLE | PSP_CTRL_START)) {
+        G.pause_bp = 0;
+        play(G.snd.menu_move, 0.4f);
+        return;
+    }
+    if (is_client()) {
+        if (in->pressed & PSP_CTRL_SQUARE) {
+            bp_client_request_shares();
+            play(G.snd.menu_select, 0.5f);
+        }
+        int n = g_bp_share_n;
+        if (g_bp_sel >= n) g_bp_sel = n > 0 ? n - 1 : 0;
+        if (n > 0) {
+            if (in->pressed & PSP_CTRL_UP) g_bp_sel = (g_bp_sel + n - 1) % n;
+            if (in->pressed & PSP_CTRL_DOWN) g_bp_sel = (g_bp_sel + 1) % n;
+        }
+        if (in->pressed & (PSP_CTRL_UP | PSP_CTRL_DOWN)) play(G.snd.menu_move, 0.4f);
+        if ((in->pressed & PSP_CTRL_CROSS) && g_bp_sel < n) {
+            uint32_t id = g_bp_shares[g_bp_sel].id;
+            G.pause_bp = 0;
+            G.paused = 0;
+            blueprint_select_tool();
+            bp_client_request_shared(id);
+            play(G.snd.menu_select, 0.6f);
+        }
+        return;
+    }
+    // Host: row 0 is the access mode; rows 1.. are connected players to allow or block
+    int peers = 0, slots[NET_MAX_PLAYERS];
+    for (int s = 1; s < NET_MAX_PLAYERS; s++) {
+        if (G.peers[s].active) slots[peers++] = s;
+    }
+    int rows = 1 + peers;
+    if (g_bp_sel >= rows) g_bp_sel = rows - 1;
+    if (in->pressed & PSP_CTRL_UP) g_bp_sel = (g_bp_sel + rows - 1) % rows;
+    if (in->pressed & PSP_CTRL_DOWN) g_bp_sel = (g_bp_sel + 1) % rows;
+    if (in->pressed & (PSP_CTRL_UP | PSP_CTRL_DOWN)) play(G.snd.menu_move, 0.4f);
+    if (in->pressed & PSP_CTRL_CROSS) {
+        if (g_bp_sel == 0) {
+            g_bp_access = (g_bp_access + 1) % BP_ACCESS_COUNT;
+        } else if (g_bp_sel - 1 < peers) {
+            int s = slots[g_bp_sel - 1];
+            g_bp_allowed[s] = !g_bp_allowed[s];
+        }
+        play(G.snd.menu_select, 0.5f);
+    }
+}
+
+static void bp_menu_draw(float x, float y, float w, float h) {
+    static const char *const k_access[] = {"Everyone", "Chosen players", "Nobody"};
+    ui_rrect(x, y, w, h, 4, 0xF0E8E8E8);
+    ui_gradient(x, y, w, 22, 0xFF8C6A3D, 0xFF6E5230);
+    ui_text(FONT_BOLD, x + 8, y + 5, 0xFFFFFFFF, ALIGN_LEFT, "Build Together");
+    float top = y + 28;
+    if (is_client()) {
+        int n = g_bp_share_n, shown = n < 6 ? n : 6;
+        int first = g_bp_sel > 5 ? g_bp_sel - 5 : 0; // keep the cursor in the six visible rows
+        if (first + 6 > n) first = n > 6 ? n - 6 : 0;
+        if (n > 6) ui_textf(FONT_SMALL, x + w - 8, y + 6, 0xFFE0E0E0, ALIGN_RIGHT, "%d-%d of %d", first + 1, first + shown, n);
+        else ui_textf(FONT_SMALL, x + w - 8, y + 6, 0xFFE0E0E0, ALIGN_RIGHT, "%d shared", n);
+        for (int k = 0; k < shown; k++) {
+            int idx = first + k, sel = idx == g_bp_sel;
+            float ry = top + k * 22;
+            if (sel) ui_rrect(x + 6, ry - 1, w - 12, 21, 3, 0xFFE6A03D);
+            unsigned int tc = sel ? 0xFFFFFFFF : 0xFF303030, sub = sel ? 0xFFFFFFFF : 0xFF707070;
+            ui_text_clip(FONT_SMALL, x + 14, ry + 1, w * 0.62f, tc, g_bp_shares[idx].name[0] ? g_bp_shares[idx].name : "Blueprint");
+            ui_textf(FONT_SMALL, x + w - 10, ry + 1, sub, ALIGN_RIGHT, "%u prop%s", (unsigned)g_bp_shares[idx].props,
+                     g_bp_shares[idx].props == 1 ? "" : "s");
+        }
+        if (n == 0) {
+            ui_text(FONT_SMALL, x + 14, top + 4, 0xFF606060, ALIGN_LEFT,
+                    g_bp_list_pending ? "Loading shared blueprints..." : "No shared blueprints yet");
+        }
+        ui_text(FONT_SMALL, x + 10, y + h - 18, 0xFF606060, ALIGN_LEFT,
+                "X: use blueprint   Square: refresh   O: back");
+    } else {
+        int peers = 0, slots[NET_MAX_PLAYERS];
+        for (int s = 1; s < NET_MAX_PLAYERS; s++) if (G.peers[s].active) slots[peers++] = s;
+        int rows = 1 + peers, shown = rows < 5 ? rows : 5;
+        int first = g_bp_sel > 4 ? g_bp_sel - 4 : 0; // keep the cursor in the five visible rows
+        if (first + 5 > rows) first = rows > 5 ? rows - 5 : 0;
+        if (rows > 5) ui_textf(FONT_SMALL, x + w - 8, y + 6, 0xFFE0E0E0, ALIGN_RIGHT, "%d-%d of %d", first + 1, first + shown, rows);
+        else ui_textf(FONT_SMALL, x + w - 8, y + 6, 0xFFE0E0E0, ALIGN_RIGHT, "Host only");
+        for (int k = 0; k < shown; k++) {
+            int r = first + k, sel = r == g_bp_sel;
+            float ry = top + k * 22;
+            if (sel) ui_rrect(x + 6, ry - 1, w - 12, 21, 3, 0xFFE6A03D);
+            unsigned int tc = sel ? 0xFFFFFFFF : 0xFF303030, sub = sel ? 0xFFFFFFFF : 0xFF707070;
+            if (r == 0) {
+                ui_text(FONT_SMALL, x + 14, ry + 1, tc, ALIGN_LEFT, "Client blueprint access");
+                ui_text(FONT_SMALL, x + w - 10, ry + 1, sub, ALIGN_RIGHT, k_access[g_bp_access % BP_ACCESS_COUNT]);
+            } else {
+                int s = slots[r - 1];
+                ui_text_clip(FONT_SMALL, x + 14, ry + 1, w * 0.55f, tc, G.peers[s].name);
+                ui_text(FONT_SMALL, x + w - 10, ry + 1, sub, ALIGN_RIGHT,
+                        g_bp_allowed[s] ? "Allowed" : "Blocked");
+            }
+        }
+        if (peers == 0) ui_text(FONT_SMALL, x + 14, top + 26, 0xFF606060, ALIGN_LEFT, "No clients connected");
+        ui_text(FONT_SMALL, x + 10, y + h - 34, 0xFF606060, ALIGN_LEFT, "Limits: 100 props per placement, 2 s between uploads");
+        ui_text(FONT_SMALL, x + 10, y + h - 18, 0xFF606060, ALIGN_LEFT, "X: change   O: back");
+    }
+}
+
+// Pause > World: the host (or single player) picks the time of day and weather
+static int world_time_preset(void) {
+    if (g_world.cycle) return WORLD_TIME_AUTO;
+    if (fabsf(g_world.hour - 18.6f) < 1.0f) return WORLD_TIME_SUNSET;
+    if (g_world.hour < 5.0f || g_world.hour > 21.0f) return WORLD_TIME_NIGHT;
+    return WORLD_TIME_DAY;
+}
+
+static void world_set_preset(int p) {
+    p = ((p % WORLD_TIME_COUNT) + WORLD_TIME_COUNT) % WORLD_TIME_COUNT;
+    g_world.cycle = p == WORLD_TIME_AUTO;
+    if (p == WORLD_TIME_DAY) g_world.hour = 12.0f;
+    else if (p == WORLD_TIME_SUNSET) g_world.hour = 18.6f;
+    else if (p == WORLD_TIME_NIGHT) g_world.hour = 0.3f;
+    else if (g_world.hour < 5.0f || g_world.hour > 21.0f) g_world.hour = 8.0f;
+    g_world_send_timer = 0.0f;
+}
+
+static void world_menu_update(const InputState *in) {
+    if (in->pressed & (PSP_CTRL_CIRCLE | PSP_CTRL_START)) {
+        G.pause_world = 0;
+        play(G.snd.menu_move, 0.4f);
+        return;
+    }
+    if (in->pressed & PSP_CTRL_UP) g_world_sel = (g_world_sel + 1) % 2; // two choices: time of day and weather
+    if (in->pressed & PSP_CTRL_DOWN) g_world_sel = (g_world_sel + 1) % 2;
+    if (in->pressed & (PSP_CTRL_UP | PSP_CTRL_DOWN)) play(G.snd.menu_move, 0.4f);
+    if (in->pressed & PSP_CTRL_CROSS) {
+        if (g_world_sel == 0) {
+            world_set_preset(world_time_preset() + 1);
+        } else if (g_world_sel == 1) {
+            weather_clear_particles();
+            g_world.weather = (g_world.weather + 1) % WORLD_WEATHER_COUNT;
+            g_world_send_timer = 0.0f;
+        }
+        play(G.snd.menu_select, 0.5f);
+    }
+}
+
+static void world_menu_draw(float x, float y, float w, float h) {
+    ui_rrect(x, y, w, h, 4, 0xF0E8E8E8);
+    ui_gradient(x, y, w, 22, 0xFF8C6A3D, 0xFF6E5230);
+    ui_text(FONT_BOLD, x + 8, y + 5, 0xFFFFFFFF, ALIGN_LEFT, "World");
+    ui_text(FONT_SMALL, x + w - 8, y + 6, 0xFFE0E0E0, ALIGN_RIGHT, "Living world");
+    float top = y + 30;
+    const char *labels[3] = {"Time of day", "Weather", "Time now"};
+    for (int r = 0; r < 3; r++) {
+        float ry = top + r * 26;
+        int sel = r < 2 && r == g_world_sel; // row 2 is the clock readout, not a choice
+        if (sel) ui_rrect(x + 6, ry - 2, w - 12, 24, 3, 0xFFE6A03D);
+        unsigned int tc = sel ? 0xFFFFFFFF : 0xFF303030, sub = sel ? 0xFFFFFFFF : 0xFF707070;
+        ui_text(FONT_SMALL, x + 14, ry + 1, tc, ALIGN_LEFT, labels[r]);
+        if (r == 0) {
+            int p = world_time_preset();
+            ui_textf(FONT_SMALL, x + w - 10, ry + 1, sub, ALIGN_RIGHT, "%s", k_world_time_names[p]);
+        } else if (r == 1) {
+            ui_textf(FONT_SMALL, x + w - 10, ry + 1, sub, ALIGN_RIGHT, "%s", k_world_weather_names[g_world.weather % WORLD_WEATHER_COUNT]);
+        } else {
+            int hh = (int)g_world.hour, mm = (int)((g_world.hour - (float)hh) * 60.0f);
+            ui_textf(FONT_SMALL, x + w - 10, ry + 1, sub, ALIGN_RIGHT, "%02d:%02d", hh % 24, mm);
+        }
+    }
+    ui_text(FONT_SMALL, x + 10, y + h - 34, 0xFF606060, ALIGN_LEFT,
+            "Time changes light, fog and sky. Weather adds rain, storms or snow.");
+    ui_text(FONT_SMALL, x + 10, y + h - 18, 0xFF606060, ALIGN_LEFT, "X: change   O: back");
+}
+
 // The pause menu's items (k_pause_items indices): a gamemode's game leaves out saves, noclip and cleanup
 static int pause_items(int *out) {
     int n = 0;
     for (int i = 0; i < NUM_PAUSE_ITEMS; i++) {
-        if (gm_sandbox() || i == 0 || i == 1 || i == 3 || i == NUM_PAUSE_ITEMS - 1) out[n++] = i;
+        if (!gm_sandbox() && i != 0 && i != 1 && i != 3 && i != NUM_PAUSE_ITEMS - 1) continue;
+        if (i == 7 && G.role == ROLE_OFFLINE) continue; // Build Together needs a network game
+        if (i == 8 && is_client()) continue; // World: single player or host
+        out[n++] = i;
     }
     return n;
 }
@@ -4927,6 +5612,14 @@ static GameResult pause_update(const InputState *in) {
         saves_page(in);
         return GAME_CONTINUE;
     }
+    if (G.pause_bp) {
+        bp_menu_update(in);
+        return GAME_CONTINUE;
+    }
+    if (G.pause_world) {
+        world_menu_update(in);
+        return GAME_CONTINUE;
+    }
     int items[NUM_PAUSE_ITEMS], n = pause_items(items);
     if (G.pause_sel >= n) G.pause_sel = 0;
     int before = G.pause_sel;
@@ -4944,9 +5637,9 @@ static GameResult pause_update(const InputState *in) {
     case 1: G.pause_options = 1; break;
     case 2:
         if (is_client()) {
-            // The host has the whole world (welds, thrusters...): builds are saved and loaded there
-            notify("Only the host can save and load builds", NOTE_ERROR);
-            G.paused = 0;
+            // Client saves stay local: pick one to send to the host as a blueprint
+            G.pause_saves = 1;
+            saves_open_upload(G.map_name);
         } else {
             G.pause_saves = 1;
             saves_open(G.map_name);
@@ -4978,6 +5671,15 @@ static GameResult pause_update(const InputState *in) {
         G.paused = 0;
         break;
     case 7:
+        G.pause_bp = 1;
+        g_bp_sel = 0;
+        if (is_client()) bp_client_request_shares();
+        break;
+    case 8:
+        G.pause_world = 1;
+        g_world_sel = 0;
+        break;
+    case 9:
         G.paused = 0;
         G.qmenu = 0;
         net_leave();
@@ -5221,6 +5923,17 @@ typedef struct {
     NetRope r[MAX_NET_ROPES];
 } PkRopes;
 
+// One chunk of a blueprint's Build text, or a short message (flags != 0: data is text, len its length)
+typedef struct {
+    NetHeader h;
+    uint32_t id;    // transfer id from the host
+    uint32_t total; // total Build text bytes
+    uint16_t index, count; // this chunk's number, and how many chunks there are
+    uint16_t len, flags;   // data bytes, BP_FLAG_*
+    uint8_t data[BP_CHUNK];
+} PkBlueprint;
+_Static_assert(sizeof(PkBlueprint) <= 1400, "packets must fit one datagram");
+
 static NetHeader net_header(int type) {
     NetHeader h = {NET_MAGIC, (uint8_t)type, (uint8_t)G.my_slot, NET_VERSION};
     return h;
@@ -5236,11 +5949,11 @@ static void map_base(char *out, int len) {
     if (dot) *dot = 0;
 }
 
-static void send_cmd(int kind, int i0, int i1, uint32_t u, const float *f, int nf) {
-    if (!is_client()) return;
+static int send_cmd(int kind, int i0, int i1, uint32_t u, const float *f, int nf) {
+    if (!is_client()) return 0;
     if (G.outq_n >= MAX_OUTQ) {
         notify("Network busy - try again", NOTE_ERROR);
-        return;
+        return 0;
     }
     NetCmd *c = &G.outq[G.outq_n++];
     memset(c, 0, sizeof(*c));
@@ -5250,6 +5963,698 @@ static void send_cmd(int kind, int i0, int i1, uint32_t u, const float *f, int n
     c->i1 = i1;
     c->u = u;
     for (int k = 0; k < nf && k < 10; k++) c->f[k] = f[k];
+    return 1;
+}
+
+// --- Blueprint sharing helpers (Build Together) -----------------------------------------------------
+
+static void bp_host_path(char *out, int len, int slot) {
+    snprintf(out, len, "data/bp_host_%d.tmp", slot);
+}
+
+static void bp_host_up_path(char *out, int len, int slot) {
+    snprintf(out, len, "data/bp_up_%d.tmp", slot);
+}
+
+// Host: drop this slot's partial upload file and state (clear_bp also drops its cached blueprint)
+static void bp_host_upload_reset(int slot, int clear_bp) {
+    char up[32];
+    bp_host_up_path(up, sizeof(up), slot);
+    remove(up);
+    Peer *p = &G.peers[slot];
+    p->up_id = p->up_total = 0;
+    p->up_count = p->up_next = 0;
+    if (clear_bp) p->bp_id = p->bp_len = 0;
+}
+
+static void bp_host_clear(int slot) {
+    if (slot <= 0 || slot >= NET_MAX_PLAYERS) return;
+    char path[32];
+    bp_host_path(path, sizeof(path), slot);
+    remove(path);
+    G.peers[slot].bp_id = 0;
+    G.peers[slot].bp_len = 0;
+    bp_host_upload_reset(slot, 0);
+    g_bp_place_cool[slot] = 0.0f;
+    g_bp_up_cool[slot] = 0.0f;
+}
+
+static void bp_host_clear_all(void) {
+    for (int s = 1; s < NET_MAX_PLAYERS; s++) bp_host_clear(s);
+}
+
+// A short message to one client: flags says error or notice, data holds the text
+static void bp_send_text(int slot, int flags, const char *text) {
+    if (slot <= 0 || slot >= NET_MAX_PLAYERS || !G.peers[slot].active) return;
+    static PkBlueprint pk;
+    memset(&pk, 0, offsetof(PkBlueprint, data));
+    pk.h = net_header(PK_BLUEPRINT);
+    pk.flags = (uint16_t)flags;
+    int n = (int)strlen(text ? text : "");
+    if (n > 240) n = 240;
+    if (n) memcpy(pk.data, text, n);
+    pk.len = (uint16_t)n;
+    net_send(G.peers[slot].mac, &pk, (int)offsetof(PkBlueprint, data) + n);
+}
+
+static uint32_t bp_file_size(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return 0;
+    }
+    long n = ftell(f);
+    fclose(f);
+    return n > 0 ? (uint32_t)n : 0;
+}
+
+// --- Shared blueprints and host controls -------------------------------------------
+
+static int bp_can_client(int slot) {
+    if (slot <= 0 || slot >= NET_MAX_PLAYERS) return 1; // host / local player
+    if (!G.peers[slot].active) return 0;
+    if (g_bp_access == BP_ACCESS_ALL) return 1;
+    if (g_bp_access == BP_ACCESS_LIST) return g_bp_allowed[slot] != 0;
+    return 0;
+}
+
+static int is_bp_cmd(int kind) {
+    return kind == CMD_BLUEPRINT_CAPTURE || kind == CMD_BLUEPRINT_CHUNK || kind == CMD_BLUEPRINT_PLACE ||
+           kind == CMD_BLUEPRINT_SHARES || kind == CMD_BLUEPRINT_GET || kind == CMD_BUILD_DOWNLOAD;
+}
+
+static void bp_share_path(char *out, int len, int index) {
+    snprintf(out, len, "data/bp_share_%d.tmp", index);
+}
+
+static void bp_share_clear(void) {
+    char path[32];
+    for (int i = 0; i < BP_SHARE_MAX; i++) {
+        bp_share_path(path, sizeof(path), i);
+        remove(path);
+    }
+    memset(g_bp_shares, 0, sizeof(g_bp_shares));
+    g_bp_share_n = 0;
+    g_bp_share_next = 0;
+    g_bp_share_seq = 0;
+    if (is_client()) {
+        g_bp_list_loaded = 0;
+        g_bp_list_pending = 0;
+        g_bp_list_tries = 0;
+    }
+}
+
+static int bp_copy_file(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    if (!in) return -1;
+    FILE *out = fopen(dst, "wb");
+    if (!out) {
+        fclose(in);
+        return -1;
+    }
+    unsigned char buf[512];
+    size_t n;
+    int ok = 0;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            ok = -1;
+            break;
+        }
+    }
+    if (ferror(in)) ok = -1;
+    if (fclose(out) != 0) ok = -1;
+    fclose(in);
+    if (ok != 0) remove(dst);
+    return ok;
+}
+
+static void bp_share_recount(void) {
+    g_bp_share_n = 0;
+    for (int i = 0; i < BP_SHARE_MAX; i++) g_bp_share_n += g_bp_shares[i].id != 0;
+}
+
+// Host: put a finished blueprint into the shared library (a ring of 8 files; the oldest slot goes).
+// src is a cached file to copy, or NULL to write bd itself as Build text.
+static void bp_share_add(const char *src, const Build *bd, const char *who) {
+    if (!bd || bd->num_props <= 0) return;
+    char path[32];
+    int idx = g_bp_share_next;
+    bp_share_path(path, sizeof(path), idx);
+    remove(path);
+    int ok = src ? bp_copy_file(src, path) == 0 : build_write_path(path, bd) == 0;
+    BpShareEntry *e = &g_bp_shares[idx];
+    memset(e, 0, sizeof(*e));
+    g_bp_share_next = (idx + 1) % BP_SHARE_MAX;
+    if (ok) {
+        if (++g_bp_share_seq == 0) g_bp_share_seq = 1;
+        e->id = g_bp_share_seq;
+        e->bytes = bp_file_size(path);
+        e->props = (uint16_t)(bd->num_props > 65535 ? 65535 : bd->num_props);
+        snprintf(e->name, sizeof(e->name), "%.15s #%u", who && who[0] ? who : "Player", (unsigned)(g_bp_share_seq % 1000u));
+    } else {
+        remove(path);
+    }
+    bp_share_recount();
+}
+
+// Host: send the shared library to one client (binary entries in PK_BLUEPRINT data, flag SHARES)
+static void bp_host_send_shares(int slot) {
+    if (slot <= 0 || slot >= NET_MAX_PLAYERS || !G.peers[slot].active) return;
+    if (!bp_can_client(slot)) {
+        bp_send_text(slot, BP_FLAG_ERROR, "The host has blocked blueprints for you");
+        return;
+    }
+    static PkBlueprint pk;
+    memset(&pk, 0, offsetof(PkBlueprint, data));
+    pk.h = net_header(PK_BLUEPRINT);
+    pk.flags = BP_FLAG_SHARES;
+    int count = 0;
+    for (int i = 0; i < BP_SHARE_MAX; i++) {
+        if (!g_bp_shares[i].id) continue;
+        BpShareEntry tmp = g_bp_shares[i];
+        tmp.name[BP_SHARE_NAME - 1] = 0;
+        memcpy(pk.data + count * sizeof(BpShareEntry), &tmp, sizeof(BpShareEntry));
+        count++;
+    }
+    pk.len = (uint16_t)(count * sizeof(BpShareEntry));
+    pk.count = (uint16_t)count;
+    net_send(G.peers[slot].mac, &pk, (int)offsetof(PkBlueprint, data) + (int)sizeof(BpShareEntry) * count);
+}
+
+// Host: give a client a copy of one shared blueprint as its current placement copy
+static void bp_host_get_shared(int slot, uint32_t share_id) {
+    if (slot <= 0 || slot >= NET_MAX_PLAYERS || !G.peers[slot].active) return;
+    if (!bp_can_client(slot)) {
+        bp_send_text(slot, BP_FLAG_ERROR, "The host has blocked blueprints for you");
+        return;
+    }
+    int idx = -1;
+    for (int i = 0; i < BP_SHARE_MAX; i++) {
+        if (g_bp_shares[i].id == share_id) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0 || share_id == 0) {
+        bp_send_text(slot, BP_FLAG_ERROR, "That shared blueprint is gone");
+        return;
+    }
+    Peer *p = &G.peers[slot];
+    char src[32], dst[32];
+    bp_share_path(src, sizeof(src), idx);
+    bp_host_path(dst, sizeof(dst), slot);
+    bp_host_upload_reset(slot, 0);
+    remove(dst);
+    if (bp_copy_file(src, dst) != 0) {
+        p->bp_id = p->bp_len = 0;
+        bp_send_text(slot, BP_FLAG_ERROR, "Couldn't load that shared blueprint");
+        return;
+    }
+    uint32_t size = bp_file_size(dst);
+    if (size == 0 || size > BP_NET_MAX) {
+        remove(dst);
+        p->bp_id = p->bp_len = 0;
+        bp_send_text(slot, BP_FLAG_ERROR, "Couldn't load that shared blueprint");
+        return;
+    }
+    if (++g_bp_seq == 0) g_bp_seq = 1;
+    p->bp_id = g_bp_seq;
+    p->bp_len = size;
+    bp_host_send_chunk(slot, 0);
+}
+
+// Client: ask for the host's shared list, and ask for one entry to preview
+static void bp_client_request_shares(void) {
+    if (!is_client()) return;
+    if (!gm_sandbox()) {
+        notify("Blueprints work in Sandbox games only", NOTE_ERROR);
+        return;
+    }
+    g_bp_list_loaded = 0;
+    g_bp_list_pending = 1;
+    g_bp_list_wait = 0.0f;
+    g_bp_list_tries = 1;
+    if (send_cmd(CMD_BLUEPRINT_SHARES, 0, 0, 0, NULL, 0)) {
+        g_bp_share_n = 0;
+        memset(g_bp_shares, 0, sizeof(g_bp_shares));
+    } else {
+        g_bp_list_pending = 0;
+    }
+}
+
+static void bp_client_request_shared(uint32_t id) {
+    if (!is_client() || !gm_sandbox()) return;
+    if (g_bp.active || g_bp_xfer.active || g_bp_up.active) {
+        notify("Finish the current blueprint first", NOTE_HINT);
+        return;
+    }
+    memset(&g_bp_xfer, 0, sizeof(g_bp_xfer));
+    if (!send_cmd(CMD_BLUEPRINT_GET, (int)id, 0, 0, NULL, 0)) return;
+    g_bp_xfer.active = 1;
+    notify("Getting shared blueprint...", NOTE_HINT);
+}
+
+static void bp_client_list_tick(float dt) {
+    if (!is_client() || !g_bp_list_pending || g_bp_list_loaded) return;
+    g_bp_list_wait += dt;
+    if (g_bp_list_wait < 1.0f) return;
+    g_bp_list_wait = 0.0f;
+    if (g_bp_list_tries >= 4) {
+        g_bp_list_pending = 0;
+        return;
+    }
+    if (G.outq_n < MAX_OUTQ && send_cmd(CMD_BLUEPRINT_SHARES, 0, 0, 0, NULL, 0)) g_bp_list_tries++;
+}
+
+// Host: tell a client its upload chunk arrived (index), so it sends the next one
+static void bp_host_send_upload_ack(int slot, int chunk) {
+    Peer *p = &G.peers[slot];
+    if (!p->active || !p->up_id) return;
+    static PkBlueprint pk;
+    memset(&pk, 0, offsetof(PkBlueprint, data));
+    pk.h = net_header(PK_BLUEPRINT);
+    pk.id = p->up_id;
+    pk.total = p->up_total;
+    pk.index = (uint16_t)chunk;
+    pk.count = p->up_count;
+    pk.flags = BP_FLAG_UPLOAD_ACK;
+    net_send(p->mac, &pk, (int)offsetof(PkBlueprint, data));
+}
+
+// Host: the upload is cached; tell the client its upload id and new placement id
+static void bp_host_send_upload_done(int slot) {
+    Peer *p = &G.peers[slot];
+    if (!p->active || !p->up_id || !p->bp_id) return;
+    static PkBlueprint pk;
+    memset(&pk, 0, offsetof(PkBlueprint, data));
+    pk.h = net_header(PK_BLUEPRINT);
+    pk.id = p->up_id;    // the client's upload session
+    pk.total = p->bp_id; // the transfer id for CMD_BLUEPRINT_PLACE
+    pk.flags = BP_FLAG_UPLOAD_DONE;
+    net_send(p->mac, &pk, (int)offsetof(PkBlueprint, data));
+}
+
+// Host: one chunk of a saved blueprint a client is uploading (PK_BLUEPRINT_UP)
+static void bp_host_upload(int slot, const PkBlueprint *pk, int len) {
+    Peer *p = &G.peers[slot];
+    if (!p->active || pk->flags != 0 || pk->id == 0 || pk->total == 0) return;
+    if (!bp_can_client(slot)) {
+        if (pk->index == 0) bp_send_text(slot, BP_FLAG_ERROR, "The host has blocked blueprints for you");
+        return;
+    }
+    if (pk->total > BP_NET_MAX) {
+        if (pk->index == 0) bp_send_text(slot, BP_FLAG_ERROR, "That blueprint is too big to share");
+        return;
+    }
+    uint32_t chunks = (pk->total + BP_CHUNK - 1) / BP_CHUNK;
+    if (chunks == 0 || chunks > 0xFFFFu || pk->count != chunks || pk->index >= chunks) return;
+    int max = len - (int)offsetof(PkBlueprint, data);
+    int n = pk->len;
+    if (n > max) n = max;
+    uint32_t off = (uint32_t)pk->index * BP_CHUNK;
+    uint32_t expect = pk->total - off < BP_CHUNK ? pk->total - off : BP_CHUNK;
+    if (n <= 0 || (uint32_t)n != expect) return;
+    char up[32], dst[32];
+    bp_host_up_path(up, sizeof(up), slot);
+    bp_host_path(dst, sizeof(dst), slot);
+    if (pk->id != p->up_id || pk->total != p->up_total || pk->count != p->up_count) {
+        if (pk->index != 0) return; // only chunk 0 starts a new upload
+        if (g_bp_up_cool[slot] > 0.0f) {
+            bp_send_text(slot, BP_FLAG_ERROR, "Wait a moment before uploading again");
+            return;
+        }
+        g_bp_up_cool[slot] = BP_UPLOAD_COOLDOWN;
+        remove(up);
+        FILE *nf = fopen(up, "wb");
+        if (!nf) {
+            bp_send_text(slot, BP_FLAG_ERROR, "Couldn't save the uploaded blueprint");
+            return;
+        }
+        fclose(nf);
+        p->up_id = pk->id;
+        p->up_total = pk->total;
+        p->up_count = pk->count;
+        p->up_next = 0;
+    }
+    if (p->up_next == (uint32_t)p->up_count + 1) {
+        // Already complete: a repeated last chunk means the DONE message was lost
+        if (pk->index == p->up_count - 1) bp_host_send_upload_done(slot);
+        return;
+    }
+    if (pk->index > p->up_next) return; // a gap: the client repeats the missing chunk
+    if (pk->index < p->up_next) {
+        bp_host_send_upload_ack(slot, pk->index); // a repeated chunk: answer again
+        return;
+    }
+    FILE *f = fopen(up, "r+b");
+    if (!f) {
+        bp_host_upload_reset(slot, 0);
+        bp_send_text(slot, BP_FLAG_ERROR, "Couldn't save the uploaded blueprint");
+        return;
+    }
+    int ok = fseek(f, (long)off, SEEK_SET) == 0 && fwrite(pk->data, 1, (size_t)n, f) == (size_t)n;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) {
+        bp_host_upload_reset(slot, 0);
+        bp_send_text(slot, BP_FLAG_ERROR, "Couldn't save the uploaded blueprint");
+        return;
+    }
+    p->up_next++;
+    if (p->up_next < p->up_count) {
+        bp_host_send_upload_ack(slot, pk->index);
+        return;
+    }
+    // Last chunk: check the Build text, then make it this player's cached blueprint
+    if (build_read_path(up, &g_net_build) != 0) {
+        bp_host_upload_reset(slot, 0);
+        bp_send_text(slot, BP_FLAG_ERROR, "The uploaded blueprint was damaged");
+        return;
+    }
+    if (build_write_path(dst, &g_net_build) != 0) {
+        remove(dst);
+        bp_host_upload_reset(slot, 1);
+        bp_send_text(slot, BP_FLAG_ERROR, "Couldn't save the uploaded blueprint");
+        return;
+    }
+    uint32_t size = bp_file_size(dst);
+    if (size == 0 || size > BP_NET_MAX) {
+        remove(dst);
+        bp_host_upload_reset(slot, 1);
+        bp_send_text(slot, BP_FLAG_ERROR, size ? "That blueprint is too big to share" : "Couldn't save the uploaded blueprint");
+        return;
+    }
+    remove(up);
+    if (++g_bp_seq == 0) g_bp_seq = 1;
+    p->bp_id = g_bp_seq;
+    p->bp_len = size;
+    bp_share_add(dst, &g_net_build, p->name); // every finished blueprint joins the shared library
+    bp_host_send_upload_done(slot);
+}
+
+// Host: answer one chunk request from this player's cached blueprint file
+static void bp_host_send_chunk(int slot, int chunk) {
+    if (slot <= 0 || slot >= NET_MAX_PLAYERS) return;
+    Peer *p = &G.peers[slot];
+    if (!p->active || !p->bp_id || !p->bp_len) return;
+    uint32_t chunks = (p->bp_len + BP_CHUNK - 1) / BP_CHUNK;
+    if (chunk < 0 || (uint32_t)chunk >= chunks || chunks > 0xFFFFu) return;
+    char path[32];
+    bp_host_path(path, sizeof(path), slot);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    uint32_t off = (uint32_t)chunk * BP_CHUNK;
+    int want = (int)(p->bp_len - off < BP_CHUNK ? p->bp_len - off : BP_CHUNK);
+    if (fseek(f, (long)off, SEEK_SET) != 0) {
+        fclose(f);
+        return;
+    }
+    static PkBlueprint pk;
+    memset(&pk, 0, offsetof(PkBlueprint, data));
+    pk.h = net_header(PK_BLUEPRINT);
+    pk.id = p->bp_id;
+    pk.total = p->bp_len;
+    pk.index = (uint16_t)chunk;
+    pk.count = (uint16_t)chunks;
+    int n = (int)fread(pk.data, 1, (size_t)want, f);
+    fclose(f);
+    if (n != want) return;
+    pk.len = (uint16_t)n;
+    net_send(p->mac, &pk, (int)offsetof(PkBlueprint, data) + n);
+}
+
+static void bp_client_abort(void) {
+    if (!g_bp_xfer.active && !g_bp_xfer.file) return;
+    if (g_bp_xfer.file) {
+        fclose(g_bp_xfer.file);
+        g_bp_xfer.file = NULL;
+    }
+    remove(BP_RECV_PATH);
+    memset(&g_bp_xfer, 0, sizeof(g_bp_xfer));
+}
+
+static void bp_client_upload_abort(void) {
+    if (g_bp_up.file) {
+        fclose(g_bp_up.file);
+        g_bp_up.file = NULL;
+    }
+    memset(&g_bp_up, 0, sizeof(g_bp_up));
+}
+
+static void bp_client_capture_request(int body) {
+    if (!is_client() || g_bp_xfer.active || g_bp_up.active) return;
+    memset(&g_bp_xfer, 0, sizeof(g_bp_xfer));
+    float yaw = G.yaw;
+    if (!send_cmd(CMD_BLUEPRINT_CAPTURE, body, 0, 0, &yaw, 1)) return;
+    g_bp_xfer.active = 1;
+    notify("Getting blueprint from host...", NOTE_HINT);
+}
+
+static void bp_client_place_request(vec3 origin, float yaw) {
+    if (!is_client() || !g_bp.active) return;
+    if (!g_bp.net_id) {
+        notify("Copy the blueprint again from the host", NOTE_ERROR);
+        return;
+    }
+    float f[4] = {origin.x, origin.y, origin.z, yaw};
+    send_cmd(CMD_BLUEPRINT_PLACE, (int)g_bp.net_id, 0, 0, f, 4);
+}
+
+// Ask again for the next chunk if the host's answer did not come
+static void bp_client_tick(float dt) {
+    if (!is_client() || !g_bp_xfer.active) return;
+    g_bp_xfer.elapsed += dt;
+    g_bp_xfer.wait += dt;
+    if (g_bp_xfer.elapsed > BP_TIMEOUT) {
+        bp_client_abort();
+        notify("Timed out getting the blueprint from host", NOTE_ERROR);
+        return;
+    }
+    if (g_bp_xfer.wait < BP_RETRY || G.outq_n >= MAX_OUTQ) return;
+    if (send_cmd(CMD_BLUEPRINT_CHUNK, (int)g_bp_xfer.id, g_bp_xfer.next, 0, NULL, 0)) g_bp_xfer.wait = 0.0f;
+}
+
+// Client: send the next chunk of a local saved blueprint to the host
+static void bp_client_upload_send(void) {
+    if (!is_client() || !g_bp_up.active || !g_bp_up.file || g_bp_up.next >= g_bp_up.count) return;
+    static PkBlueprint pk;
+    memset(&pk, 0, offsetof(PkBlueprint, data));
+    pk.h = net_header(PK_BLUEPRINT_UP);
+    pk.id = g_bp_up.id;
+    pk.total = g_bp_up.total;
+    pk.index = g_bp_up.next;
+    pk.count = g_bp_up.count;
+    uint32_t off = (uint32_t)pk.index * BP_CHUNK;
+    uint16_t want = (uint16_t)(g_bp_up.total - off < BP_CHUNK ? g_bp_up.total - off : BP_CHUNK);
+    if (fseek(g_bp_up.file, (long)off, SEEK_SET) != 0 || fread(pk.data, 1, want, g_bp_up.file) != want) {
+        bp_client_upload_abort();
+        notify("Couldn't read that saved blueprint", NOTE_ERROR);
+        return;
+    }
+    pk.len = want;
+    net_send(G.host_mac, &pk, (int)offsetof(PkBlueprint, data) + want);
+}
+
+static void bp_client_upload_tick(float dt) {
+    if (!is_client() || !g_bp_up.active) return;
+    g_bp_up.elapsed += dt;
+    g_bp_up.wait += dt;
+    if (g_bp_up.elapsed > BP_TIMEOUT) {
+        bp_client_upload_abort();
+        notify("Timed out uploading the blueprint", NOTE_ERROR);
+        return;
+    }
+    if (g_bp_up.wait < BP_RETRY) return;
+    g_bp_up.wait = 0.0f;
+    bp_client_upload_send();
+}
+
+// Client: ask the host for the whole current build and save it on this PSP (Pause > Saves)
+static void blueprint_download_build(void) {
+    if (!is_client()) return;
+    if (!gm_sandbox()) {
+        notify("Saves work in Sandbox games only", NOTE_ERROR);
+        return;
+    }
+    if (g_bp.active || g_bp_xfer.active || g_bp_up.active) {
+        notify("Finish the current blueprint first", NOTE_HINT);
+        return;
+    }
+    memset(&g_bp_xfer, 0, sizeof(g_bp_xfer));
+    if (!send_cmd(CMD_BUILD_DOWNLOAD, 0, 0, 0, NULL, 0)) return;
+    g_bp_xfer.active = 1;
+    g_bp_xfer.save_local = 1;
+    blueprint_select_tool();
+    notify("Downloading build from host...", NOTE_HINT);
+}
+
+// Client: send a build saved on this PSP to the host (Pause > Saves, then X on a save)
+static void blueprint_upload_saved(const char *name) {
+    if (!is_client()) return;
+    if (g_bp.active || g_bp_xfer.active || g_bp_up.active) {
+        notify("Finish the current blueprint first", NOTE_HINT);
+        return;
+    }
+    if (!gm_sandbox()) {
+        notify("Blueprints work in Sandbox games only", NOTE_ERROR);
+        return;
+    }
+    char path[96];
+    build_save_path(name, path, sizeof(path));
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        notify("Couldn't read that saved blueprint", NOTE_ERROR);
+        return;
+    }
+    long sz = -1;
+    if (fseek(f, 0, SEEK_END) == 0) sz = ftell(f);
+    if (sz <= 0 || sz > BP_NET_MAX || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        notify(sz > BP_NET_MAX ? "That blueprint is too big to share" : "Couldn't read that saved blueprint", NOTE_ERROR);
+        return;
+    }
+    if (build_read(name, &g_build) != 0 || g_build.num_props == 0) {
+        fclose(f);
+        notify("Couldn't read that saved blueprint", NOTE_ERROR);
+        return;
+    }
+    memset(&g_bp_up, 0, sizeof(g_bp_up));
+    g_bp_up.file = f;
+    g_bp_up.total = (uint32_t)sz;
+    g_bp_up.count = (uint16_t)((g_bp_up.total + BP_CHUNK - 1) / BP_CHUNK);
+    g_bp_up.next = 0;
+    if (++g_bp_up_seq == 0) g_bp_up_seq = 1;
+    g_bp_up.id = g_bp_up_seq;
+    g_bp_up.wait = BP_RETRY; // the first tick sends chunk 0
+    g_bp_up.active = 1;
+    blueprint_select_tool();
+    notify("Uploading blueprint to host...", NOTE_HINT);
+}
+
+// Client: one PK_BLUEPRINT packet from the host (a data chunk, or a message)
+static void bp_client_receive(const PkBlueprint *pk, int len) {
+    if (len < (int)offsetof(PkBlueprint, data)) return;
+    int max = len - (int)offsetof(PkBlueprint, data);
+    int n = pk->len;
+    if (n > max) n = max;
+    if (pk->flags & BP_FLAG_UPLOAD_ACK) {
+        if (!g_bp_up.active || pk->id != g_bp_up.id || pk->total != g_bp_up.total || pk->count != g_bp_up.count) return;
+        if (pk->index == g_bp_up.next) {
+            g_bp_up.next++;
+            g_bp_up.wait = BP_RETRY; // bp_client_upload_tick sends the next chunk
+            g_bp_up.elapsed = 0.0f;
+        }
+        return;
+    }
+    if (pk->flags & BP_FLAG_SHARES) {
+        if (!g_bp_list_pending && !g_bp_list_loaded) return;
+        int count = pk->len / (int)sizeof(BpShareEntry);
+        if (count < 0 || count > BP_SHARE_MAX) return;
+        if (n < count * (int)sizeof(BpShareEntry)) return;
+        memset(g_bp_shares, 0, sizeof(g_bp_shares));
+        if (count > 0) memcpy(g_bp_shares, pk->data, (size_t)count * sizeof(BpShareEntry));
+        for (int k = 0; k < count; k++) g_bp_shares[k].name[BP_SHARE_NAME - 1] = 0;
+        g_bp_share_n = count;
+        g_bp_list_pending = 0;
+        g_bp_list_loaded = 1;
+        if (g_bp_sel >= g_bp_share_n) g_bp_sel = g_bp_share_n > 0 ? g_bp_share_n - 1 : 0;
+        return;
+    }
+    if (pk->flags & BP_FLAG_UPLOAD_DONE) {
+        if (!g_bp_up.active || pk->id != g_bp_up.id || pk->total == 0) return;
+        uint32_t host_id = pk->total;
+        FILE *f = g_bp_up.file;
+        g_bp_up.file = NULL;
+        if (f) fclose(f);
+        memset(&g_bp_up, 0, sizeof(g_bp_up));
+        if (g_build.num_props == 0) {
+            notify("Couldn't read that saved blueprint", NOTE_ERROR);
+            return;
+        }
+        blueprint_activate(&g_build, host_id);
+        return;
+    }
+    if (pk->flags) {
+        char text[256];
+        int k = n > 255 ? 255 : n;
+        if (k > 0) memcpy(text, pk->data, (size_t)k);
+        text[k] = 0;
+        if (!text[0]) snprintf(text, sizeof(text), "%s", pk->flags & BP_FLAG_ERROR ? "Blueprint failed" : "Blueprint placed");
+        int err = (pk->flags & BP_FLAG_ERROR) != 0;
+        if (err) {
+            if (g_bp_up.active) bp_client_upload_abort();
+            else bp_client_abort();
+            if (g_bp_list_pending) {
+                g_bp_list_pending = 0;
+                g_bp_list_loaded = 1;
+            }
+        }
+        notify(text, err ? NOTE_ERROR : NOTE_HINT);
+        if (!err && g_bp.active) play(G.snd.spawn, 0.6f);
+        return;
+    }
+    if (!g_bp_xfer.active) return;
+    if (pk->id == 0 || pk->total == 0 || pk->total > BP_NET_MAX || pk->count == 0) return;
+    uint32_t chunks = (pk->total + BP_CHUNK - 1) / BP_CHUNK;
+    if (chunks > 0xFFFFu || pk->count != chunks) return;
+    if (g_bp_xfer.id == 0) {
+        g_bp_xfer.id = pk->id;
+        g_bp_xfer.total = pk->total;
+        g_bp_xfer.count = pk->count;
+        g_bp_xfer.next = 0;
+    } else if (pk->id != g_bp_xfer.id || pk->total != g_bp_xfer.total || pk->count != g_bp_xfer.count) {
+        return; // a leftover from an older copy
+    }
+    if (pk->index != g_bp_xfer.next) return;
+    if (n <= 0 || n > BP_CHUNK) return;
+    uint32_t off = (uint32_t)pk->index * BP_CHUNK;
+    if (off >= g_bp_xfer.total) return;
+    uint32_t expect = g_bp_xfer.total - off < BP_CHUNK ? g_bp_xfer.total - off : BP_CHUNK;
+    if ((uint32_t)n != expect) return;
+    if (!g_bp_xfer.file) {
+        g_bp_xfer.file = fopen(BP_RECV_PATH, "wb+");
+        if (!g_bp_xfer.file) {
+            bp_client_abort();
+            notify("Couldn't save the incoming blueprint", NOTE_ERROR);
+            return;
+        }
+    }
+    if (fseek(g_bp_xfer.file, (long)off, SEEK_SET) != 0 || fwrite(pk->data, 1, (size_t)n, g_bp_xfer.file) != (size_t)n) {
+        bp_client_abort();
+        notify("Couldn't save the incoming blueprint", NOTE_ERROR);
+        return;
+    }
+    g_bp_xfer.next++;
+    g_bp_xfer.wait = BP_RETRY; // bp_client_tick asks for the next chunk
+    g_bp_xfer.elapsed = 0.0f;   // the timeout is for a silent host, not slow progress
+    if (g_bp_xfer.next < g_bp_xfer.count) return;
+    // Complete: read the Build text, then make it the active blueprint
+    FILE *f = g_bp_xfer.file;
+    g_bp_xfer.file = NULL;
+    if (f) fclose(f);
+    int ok = build_read_path(BP_RECV_PATH, &g_build);
+    uint32_t id = g_bp_xfer.id;
+    int save_local = g_bp_xfer.save_local;
+    remove(BP_RECV_PATH);
+    memset(&g_bp_xfer, 0, sizeof(g_bp_xfer));
+    if (ok != 0) {
+        notify("The blueprint from the host was damaged", NOTE_ERROR);
+        return;
+    }
+    if (save_local) {
+        char nm[BUILD_NAME_LEN], msg[64];
+        build_next_free_name("Host Build", nm, sizeof(nm));
+        if (build_write(nm, &g_build) != 0) {
+            notify("Couldn't save the host build (is the memory stick full?)", NOTE_ERROR);
+        } else {
+            snprintf(msg, sizeof(msg), "Saved %s (%d props)", nm, g_build.num_props);
+            notify(msg, NOTE_HINT);
+            play(G.snd.weld, 0.6f);
+            achieve_unlock(ACH_SAVE_POINT);
+        }
+        return;
+    }
+    blueprint_activate(&g_build, id);
 }
 
 static int undo_pop(int slot) {
@@ -5301,6 +6706,8 @@ static int sandbox_cmd(int kind) {
     case CMD_WELD: case CMD_ROPE: case CMD_FREEZE: case CMD_BALLSOCKET: case CMD_ELASTIC: case CMD_NOCOLLIDE:
     case CMD_WEIGHT: case CMD_THRUSTER: case CMD_HOVER: case CMD_EXPLODE: case CMD_SLIDER: case CMD_RAG_SPAWN:
     case CMD_RAG_REMOVE: case CMD_RAG_FREEZE: case CMD_RAG_INFLATE: case CMD_TOOL: case CMD_RAG_POSE:
+    case CMD_BLUEPRINT_CAPTURE: case CMD_BLUEPRINT_CHUNK: case CMD_BLUEPRINT_PLACE:
+    case CMD_BLUEPRINT_SHARES: case CMD_BLUEPRINT_GET: case CMD_BUILD_DOWNLOAD:
         return 1;
     default:
         return 0;
@@ -5313,6 +6720,10 @@ static void exec_cmd(int slot, const NetCmd *c) {
     int i = c->i0;
     Body *b = body_valid(i) ? &G.phys.bodies[i] : NULL;
     if (!gm_sandbox() && sandbox_cmd(c->kind)) return;
+    if (is_bp_cmd(c->kind) && !bp_can_client(slot)) {
+        bp_send_text(slot, BP_FLAG_ERROR, "The host has blocked blueprints for you");
+        return;
+    }
     G.acting = slot;
     switch (c->kind) {
     case CMD_SPAWN:
@@ -5515,6 +6926,106 @@ static void exec_cmd(int slot, const NetCmd *c) {
             shoot(i, eye, v3_norm(v3(c->f[3], c->f[4], c->f[5])), (uint32_t)c->i1, 1, 0);
         }
         break;
+    case CMD_BLUEPRINT_CAPTURE: {
+        // Capture in the client's facing, from the host's real joints and props
+        float yaw = c->f[0];
+        if (!(yaw >= -1e6f && yaw <= 1e6f)) yaw = p->yaw;
+        bp_host_upload_reset(slot, 0); // a new capture drops any upload in progress
+        int made = b && b->lib == 0 ? build_capture_linked_at(&g_net_build, i, yaw) : 0;
+        if (made <= 0) {
+            bp_send_text(slot, BP_FLAG_ERROR, "Can't copy that prop");
+            break;
+        }
+        char path[32];
+        bp_host_path(path, sizeof(path), slot);
+        if (build_write_path(path, &g_net_build) != 0) {
+            bp_send_text(slot, BP_FLAG_ERROR, "Couldn't copy the blueprint");
+            break;
+        }
+        uint32_t size = bp_file_size(path);
+        if (size == 0 || size > BP_NET_MAX) {
+            remove(path);
+            bp_send_text(slot, BP_FLAG_ERROR, size ? "That blueprint is too big to share" : "Couldn't copy the blueprint");
+            break;
+        }
+        if (++g_bp_seq == 0) g_bp_seq = 1;
+        p->bp_id = g_bp_seq;
+        p->bp_len = size;
+        bp_share_add(path, &g_net_build, p->name); // a captured blueprint joins the shared library too
+        bp_host_send_chunk(slot, 0);
+        break;
+    }
+    case CMD_BLUEPRINT_CHUNK:
+        if (p->bp_id && c->i1 >= 0 && (c->i0 == 0 || (uint32_t)c->i0 == p->bp_id)) bp_host_send_chunk(slot, c->i1);
+        break;
+    case CMD_BLUEPRINT_SHARES:
+        bp_host_send_shares(slot);
+        break;
+    case CMD_BLUEPRINT_GET:
+        bp_host_get_shared(slot, (uint32_t)c->i0);
+        break;
+    case CMD_BUILD_DOWNLOAD: {
+        // Whole-world capture (not just one linked group) for the client to keep on its own PSP
+        bp_host_upload_reset(slot, 0); // the download replaces any upload in progress
+        if (build_capture(&g_net_build) <= 0) {
+            bp_send_text(slot, BP_FLAG_ERROR, "The host has nothing to save yet");
+            break;
+        }
+        char path[32];
+        bp_host_path(path, sizeof(path), slot);
+        if (build_write_path(path, &g_net_build) != 0) {
+            bp_send_text(slot, BP_FLAG_ERROR, "Couldn't save the host build");
+            break;
+        }
+        uint32_t size = bp_file_size(path);
+        if (size == 0 || size > BP_NET_MAX) {
+            remove(path);
+            p->bp_id = p->bp_len = 0;
+            bp_send_text(slot, BP_FLAG_ERROR, size ? "That build is too big to send" : "Couldn't save the host build");
+            break;
+        }
+        if (++g_bp_seq == 0) g_bp_seq = 1;
+        p->bp_id = g_bp_seq;
+        p->bp_len = size;
+        bp_host_send_chunk(slot, 0);
+        break;
+    }
+    case CMD_BLUEPRINT_PLACE: {
+        if (!p->bp_id || !p->bp_len || (uint32_t)c->i0 != p->bp_id) {
+            bp_send_text(slot, BP_FLAG_ERROR, "Copy the blueprint again");
+            break;
+        }
+        if (g_bp_place_cool[slot] > 0.0f) {
+            bp_send_text(slot, BP_FLAG_ERROR, "Wait a moment before placing again");
+            break;
+        }
+        vec3 at = v3(c->f[0], c->f[1], c->f[2]);
+        float yaw = c->f[3];
+        if (!(at.x == at.x && at.y == at.y && at.z == at.z && yaw == yaw) || fabsf(at.x) > 100000.0f ||
+            fabsf(at.y) > 100000.0f || fabsf(at.z) > 100000.0f) {
+            bp_send_text(slot, BP_FLAG_ERROR, "Bad blueprint position");
+            break;
+        }
+        char path[32];
+        bp_host_path(path, sizeof(path), slot);
+        if (build_read_path(path, &g_net_build) != 0) {
+            p->bp_id = p->bp_len = 0;
+            bp_send_text(slot, BP_FLAG_ERROR, "The cached blueprint is missing");
+            break;
+        }
+        if (g_net_build.num_props > BP_PLACE_MAX) {
+            bp_send_text(slot, BP_FLAG_ERROR, "That blueprint has too many props (limit 100)");
+            break;
+        }
+        char msg[64];
+        int made = build_place(&g_net_build, at, yaw, msg, sizeof(msg));
+        if (made > 0) {
+            g_bp_place_cool[slot] = BP_PLACE_COOLDOWN;
+            script_blueprint_placed(slot, made);
+        }
+        bp_send_text(slot, made > 0 ? BP_FLAG_NOTICE : BP_FLAG_ERROR, msg);
+        break;
+    }
     default:
         break;
     }
@@ -5542,6 +7053,7 @@ static void drop_peer(int s, const char *why) {
     char msg[48];
     snprintf(msg, sizeof(msg), "%s %s", p->name, why);
     notify(msg, NOTE_HINT);
+    bp_host_clear(s);
     p->active = 0;
     npc_puppet_set(s, 0, -1, v3(0, 0, 0), 0.0f, 0.0f);
 }
@@ -5580,6 +7092,7 @@ static void host_receive(void) {
         NetHeader h;
         PkJoin join;
         PkCState cs;
+        PkBlueprint bpu;
         uint8_t raw[1500];
     } pk;
     uint8_t from[6];
@@ -5615,6 +7128,7 @@ static void host_receive(void) {
             // (Re)start this player, unless it's just a resend of the JOIN we already answered
             Peer *p = &G.peers[s];
             if (is_new || p->nonce != pk.join.nonce) {
+                bp_host_clear(s);
                 release_peer_hold(p);
                 memset(p, 0, sizeof(*p));
                 p->active = 1;
@@ -5672,6 +7186,8 @@ static void host_receive(void) {
                 exec_cmd(s, &cs->cmds[k]);
                 p->last_cmd = cs->cmds[k].id;
             }
+        } else if (pk.h.type == PK_BLUEPRINT_UP && s > 0 && len >= (int)offsetof(PkBlueprint, data)) {
+            bp_host_upload(s, &pk.bpu, len);
         } else if (pk.h.type == PK_VOICE && s > 0 && len >= (int)sizeof(PkVoice)) {
             // Play it here and pass it on to everyone else
             PkVoice *v = (PkVoice *)pk.raw;
@@ -5932,6 +7448,8 @@ static void host_update(float dt) {
     host_receive();
     for (int s = 1; s < NET_MAX_PLAYERS; s++) {
         Peer *p = &G.peers[s];
+        if (g_bp_place_cool[s] > 0.0f) g_bp_place_cool[s] -= dt;
+        if (g_bp_up_cool[s] > 0.0f) g_bp_up_cool[s] -= dt;
         if (!p->active) {
             npc_puppet_set(s, 0, -1, v3(0, 0, 0), 0.0f, dt);
             continue;
@@ -5966,6 +7484,11 @@ static void host_send(float dt) {
         net_send(NULL, &bc, sizeof(bc));
     }
     if (num_players() < (g_dedicated ? 1 : 2)) return; // nobody to send to
+    g_world_send_timer -= dt;
+    if (g_world_send_timer <= 0.0f) {
+        g_world_send_timer = 0.5f;
+        world_send_all();
+    }
     gm_host_send(dt);
     G.snap_timer -= dt;
     if (G.snap_timer <= 0.0f) {
@@ -6186,6 +7709,7 @@ static int client_update(float dt) {
         PkRopes rp;
         PkRagInfo ri;
         PkRagPose rpo;
+        PkWorld w;
         uint8_t raw[1500];
     } pk;
     uint8_t from[6];
@@ -6247,6 +7771,18 @@ static int client_update(float dt) {
         case PK_GMEVENTS:
             gm_client_events(pk.raw, len);
             break;
+        case PK_BLUEPRINT:
+            bp_client_receive((const PkBlueprint *)pk.raw, len);
+            break;
+        case PK_WORLD:
+            if (len >= (int)sizeof(PkWorld)) {
+                const PkWorld *w = (const PkWorld *)pk.raw;
+                if (w->weather < WORLD_WEATHER_COUNT && (int)w->weather != g_world.weather) weather_clear_particles();
+                if (w->weather < WORLD_WEATHER_COUNT) g_world.weather = w->weather;
+                g_world.cycle = w->cycle != 0;
+                if (w->hour == w->hour && w->hour >= 0.0f && w->hour < 24.0f) g_world.hour = w->hour;
+            }
+            break;
         case PK_LEAVE:
             // h.slot says why (GAME_LEAVE_*): servers kick players and change maps. A map change joins
             // the same server again straight away (game_rejoin_address).
@@ -6262,6 +7798,9 @@ static int client_update(float dt) {
             break;
         }
     }
+    bp_client_tick(dt);
+    bp_client_upload_tick(dt);
+    bp_client_list_tick(dt);
     G.host_heard += dt;
     if (G.host_heard > HOST_TIMEOUT) {
         snprintf(G.exit_msg, sizeof(G.exit_msg), "Lost connection to the host");
@@ -6327,11 +7866,15 @@ static int client_update(float dt) {
 }
 
 static void net_leave(void) {
+    bp_share_clear();
     if (G.role == ROLE_OFFLINE) return;
     if (net_active()) {
         NetHeader bye = net_header(PK_LEAVE);
         for (int k = 0; k < 3; k++) net_send(G.role == ROLE_CLIENT ? G.host_mac : NULL, &bye, sizeof(bye));
     }
+    bp_client_abort();
+    bp_client_upload_abort();
+    bp_host_clear_all();
     net_stop();
     G.role = ROLE_OFFLINE;
     voice_set_talking(0);
@@ -6777,6 +8320,25 @@ static float rand01(void) {
     return (float)(rand() & 0xFFFF) / 65535.0f;
 }
 
+// A burst of one-shot particles (sparks, smoke or fire) around a point, for hits, explosions and Lua
+static void fx_burst(int effect, vec3 pos, int count, float speed, float life, float size) {
+    for (int c = 0; c < count; c++) {
+        Particle *p = NULL;
+        for (int k = 0; k < MAX_PARTICLES && !p; k++) {
+            if (g_parts[k].life <= 0.0f) p = &g_parts[k];
+        }
+        if (!p) return;
+        vec3 d = v3(rand01() * 2.0f - 1.0f, rand01() * 2.0f - 1.0f, rand01() * 1.3f - 0.15f);
+        float len = v3_len(d);
+        d = len > 1e-3f ? v3_scale(d, 1.0f / len) : v3(0, 0, 1);
+        p->effect = effect % EMIT_COUNT;
+        p->pos = pos;
+        p->vel = v3_add(v3_scale(d, speed * (0.35f + 0.65f * rand01())), v3(0, 0, effect == EMIT_SMOKE ? 30.0f : 20.0f));
+        p->max_life = p->life = life * (0.7f + 0.6f * rand01());
+        p->size = size * (0.75f + 0.5f * rand01());
+    }
+}
+
 // Devices each frame (host and clients): gone with their prop, buttons popping back out, emitters
 // puffing out particles, and the particles moving on
 static void devices_update(float dt) {
@@ -6851,6 +8413,7 @@ static void host_ents_update(float dt, vec3 hmin, vec3 hmax) {
 // A dedicated server's frame: the world and the network, no player of its own
 static GameResult dedicated_update(float dt) {
     phys_set_quality(g_settings.physics);
+    world_tick(dt);
     devices_update(dt);
     host_ents_update(dt, G.player.origin, G.player.origin);
     world_step(dt);
@@ -6885,6 +8448,10 @@ GameResult game_update(const InputState *in, float dt) {
     phys_set_quality(g_settings.physics);
     achievements_tick(dt);
     devices_update(dt);
+    if (!G.paused || G.role != ROLE_OFFLINE) { // multiplayer worlds keep running while a menu is open
+        world_tick(dt);
+        weather_tick(dt);
+    }
     for (int i = 0; i < MAX_NOTES; i++) G.notes[i].time += dt;
     if (g_haunt.on && !G.paused) haunt_update(dt);
     G.hurt_flash -= dt;
@@ -6951,6 +8518,7 @@ GameResult game_update(const InputState *in, float dt) {
             open_pause();
             return GAME_CONTINUE;
         }
+        blueprint_preview_input(&in, dt);
         // Select: tap for the spawn menu, hold for noclip (a gamemode's game: held, it shows the scoreboard)
         if (!gm_sandbox()) {
             G.select_time = 0.0f;
@@ -6965,6 +8533,7 @@ GameResult game_update(const InputState *in, float dt) {
             }
         } else {
             if ((in->released & PSP_CTRL_SELECT) && !G.select_fired) {
+                blueprint_cancel();
                 G.qmenu = 1;
                 play(G.snd.menu_select, 0.5f);
             }
@@ -8203,6 +9772,69 @@ void game_cleanup_map(void) {
     spawn_map_physics();
 }
 
+// --- Living worlds and effects for Lua / the dedicated server -----------------------------------------
+float game_world_hour(void) {
+    return g_world.hour;
+}
+
+int game_world_cycle(void) {
+    return g_world.cycle;
+}
+
+const char *game_world_weather(void) {
+    static const char *const names[WORLD_WEATHER_COUNT] = {"clear", "rain", "storm", "snow"};
+    return names[g_world.weather % WORLD_WEATHER_COUNT];
+}
+
+void game_world_set_hour(float hour) {
+    if (!game_is_server() || hour != hour) return;
+    g_world.cycle = 0;
+    g_world.hour = fmodf(hour, 24.0f);
+    if (g_world.hour < 0.0f) g_world.hour += 24.0f;
+    g_world_send_timer = 0.0f;
+}
+
+void game_world_set_cycle(int on) {
+    if (!game_is_server()) return;
+    g_world.cycle = on != 0;
+    g_world_send_timer = 0.0f;
+}
+
+int game_world_set_weather(const char *name) {
+    if (!game_is_server() || !name) return 0;
+    int w = -1;
+    if (strcasecmp(name, "clear") == 0) w = WORLD_WEATHER_CLEAR;
+    else if (strcasecmp(name, "rain") == 0) w = WORLD_WEATHER_RAIN;
+    else if (strcasecmp(name, "storm") == 0) w = WORLD_WEATHER_STORM;
+    else if (strcasecmp(name, "snow") == 0) w = WORLD_WEATHER_SNOW;
+    if (w < 0) return 0;
+    if (w != g_world.weather) weather_clear_particles();
+    g_world.weather = w;
+    g_world_send_timer = 0.0f;
+    return 1;
+}
+
+// One-shot local particles for addons and gamemodes: "sparks", "smoke" or "fire"
+int game_effect_spawn(const char *kind, vec3 pos, float scale) {
+    if (!kind || pos.x != pos.x || pos.y != pos.y || pos.z != pos.z) return 0;
+    if (scale < 0.2f) scale = 0.2f;
+    if (scale > 5.0f) scale = 5.0f;
+    int effect;
+    if (strcasecmp(kind, "sparks") == 0) effect = EMIT_SPARKS;
+    else if (strcasecmp(kind, "smoke") == 0) effect = EMIT_SMOKE;
+    else if (strcasecmp(kind, "fire") == 0) effect = EMIT_FIRE;
+    else return 0;
+    int count = effect == EMIT_SMOKE ? 4 : 6;
+    float size = effect == EMIT_SMOKE ? 4.0f : effect == EMIT_FIRE ? 5.0f : 1.2f;
+    fx_burst(effect, pos, count, (effect == EMIT_SMOKE ? 25.0f : 110.0f) * scale, effect == EMIT_SMOKE ? 1.4f : 0.5f, size * scale);
+    return 1;
+}
+
+int game_can_use_blueprints(int slot) {
+    if (!game_is_server()) return 1; // the host settles it when a command arrives
+    return bp_can_client(slot);
+}
+
 int game_button_down(const char *name) {
     static const struct {
         const char *name;
@@ -8308,15 +9940,208 @@ static float view_distance(void) {
     return k_limits[d - 1] < G.map.info->fog_end ? k_limits[d - 1] : G.map.info->fog_end;
 }
 
-// The map's fog, pulled in to hide where drawing stops when the draw distance is shorter
+// --- Living worlds: light, fog, sky and weather ----------------------------------------------------
+
+static unsigned int world_mix(unsigned int a, unsigned int b, float t) {
+    t = clampf(t, 0.0f, 1.0f);
+    unsigned int r = (unsigned int)(((int)(a & 255) + (int)(((int)(b & 255) - (int)(a & 255)) * t)) & 255);
+    unsigned int g = (unsigned int)(((int)((a >> 8) & 255) + (int)(((int)((b >> 8) & 255) - (int)((a >> 8) & 255)) * t)) & 255);
+    unsigned int bl = (unsigned int)(((int)((a >> 16) & 255) + (int)(((int)((b >> 16) & 255) - (int)((a >> 16) & 255)) * t)) & 255);
+    return (a & 0xFF000000u) | (bl << 16) | (g << 8) | r;
+}
+
+static float world_night(void) {
+    float h = fmodf(g_world.hour + 24.0f, 24.0f);
+    float s = sinf((h - 6.0f) / 24.0f * 2.0f * PI); // 1 at noon, -1 at midnight
+    return 1.0f - clampf((s + 0.12f) / 0.82f, 0.0f, 1.0f);
+}
+
+static float world_warm(void) {
+    float h = fmodf(g_world.hour + 24.0f, 24.0f);
+    float dusk = 1.0f - fabsf(h - 18.4f) / 2.2f;
+    float dawn = 1.0f - fabsf(h - 6.1f) / 1.8f;
+    return clampf(dusk > dawn ? dusk : dawn, 0.0f, 1.0f);
+}
+
+static unsigned int world_sky_color(unsigned int base) {
+    unsigned int col = base;
+    float night = world_night(), warm = world_warm();
+    if (night > 0.0f) col = world_mix(col, 0xFF261408u, night * 0.78f);
+    if (warm > 0.0f) col = world_mix(col, 0xFF3A70D8u, warm * 0.45f);
+    if (g_world.weather == WORLD_WEATHER_STORM) col = world_mix(col, 0xFF322A24u, 0.65f);
+    else if (g_world.weather == WORLD_WEATHER_RAIN) col = world_mix(col, 0xFF5A4E40u, 0.35f);
+    else if (g_world.weather == WORLD_WEATHER_SNOW) col = world_mix(col, 0xFFC8C0B8u, 0.5f);
+    return col;
+}
+
+static unsigned int world_fog_color(unsigned int base) {
+    unsigned int col = base;
+    float night = world_night(), warm = world_warm();
+    if (night > 0.0f) col = world_mix(col, 0xFF2A1A10u, night * 0.60f);
+    if (warm > 0.0f) col = world_mix(col, 0xFF4A86E8u, warm * 0.40f);
+    if (g_world.weather == WORLD_WEATHER_STORM) col = world_mix(col, 0xFF3C3230u, 0.60f);
+    else if (g_world.weather == WORLD_WEATHER_RAIN) col = world_mix(col, 0xFF665648u, 0.35f);
+    else if (g_world.weather == WORLD_WEATHER_SNOW) col = world_mix(col, 0xFFD2C8C0u, 0.50f);
+    return col;
+}
+
+static unsigned int world_tint_abgr(void) {
+    float night = world_night(), warm = world_warm();
+    int r = 8, g = 16, b = 48;
+    float a = night * 145.0f;
+    if (warm > 0.0f) {
+        float t = warm * 0.85f;
+        r = (int)(r + (255 - r) * t);
+        g = (int)(g + (130 - g) * t);
+        b = (int)(b + (55 - b) * t);
+        float wa = warm * 55.0f;
+        if (wa > a) a = wa;
+    }
+    if (g_world.weather == WORLD_WEATHER_STORM) {
+        r = (int)(r + (42 - r) * 0.7f);
+        g = (int)(g + (46 - g) * 0.7f);
+        b = (int)(b + (58 - b) * 0.7f);
+        a += 52.0f;
+    } else if (g_world.weather == WORLD_WEATHER_RAIN) {
+        r = (int)(r + (80 - r) * 0.35f);
+        g = (int)(g + (98 - g) * 0.35f);
+        b = (int)(b + (120 - b) * 0.35f);
+        a += 18.0f;
+    } else if (g_world.weather == WORLD_WEATHER_SNOW) {
+        r = (int)(r + (185 - r) * 0.45f);
+        g = (int)(g + (195 - g) * 0.45f);
+        b = (int)(b + (210 - b) * 0.45f);
+        a += 16.0f;
+    }
+    if (a > 190.0f) a = 190.0f;
+    if (g_world.flash > 0.0f) return 0xA0FFFFFFu;
+    if (a < 2.0f) return 0;
+    return ((unsigned int)a << 24) | ((unsigned int)(b & 255) << 16) | ((unsigned int)(g & 255) << 8) | (unsigned int)(r & 255);
+}
+
+static void world_draw_overlay(void) {
+    unsigned int tint = world_tint_abgr();
+    if (tint >> 24) ui_rect(0, 0, 480, 272, tint);
+}
+
+static void weather_clear_particles(void) {
+    memset(g_wx, 0, sizeof(g_wx));
+}
+
+static void weather_tick(float dt) {
+    if (g_dedicated) return;
+    if (g_world.weather == WORLD_WEATHER_CLEAR) {
+        weather_clear_particles();
+        return;
+    }
+    for (int i = 0; i < MAX_WX; i++) {
+        if (g_wx[i].life <= 0.0f) continue;
+        g_wx[i].life -= dt;
+        g_wx[i].pos = v3_mad(g_wx[i].pos, g_wx[i].vel, dt);
+        if (g_wx[i].life <= 0.0f || g_wx[i].pos.z < G.player.origin.z - 120.0f) g_wx[i].life = 0.0f;
+    }
+    static float acc;
+    if (acc > 4.0f) acc = 4.0f;
+    float rate = g_world.weather == WORLD_WEATHER_STORM ? 62.0f : g_world.weather == WORLD_WEATHER_RAIN ? 42.0f : 20.0f;
+    acc += rate * dt;
+    while (acc >= 1.0f) {
+        acc -= 1.0f;
+        int slot = -1;
+        for (int i = 0; i < MAX_WX; i++) {
+            if (g_wx[i].life <= 0.0f) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) break;
+        vec3 c = G.player.origin;
+        g_wx[slot].pos = v3(c.x + (rand01() - 0.5f) * 720.0f, c.y + (rand01() - 0.5f) * 720.0f, c.z + 70.0f + rand01() * 260.0f);
+        if (g_world.weather == WORLD_WEATHER_SNOW) {
+            g_wx[slot].vel = v3((rand01() - 0.5f) * 45.0f, (rand01() - 0.5f) * 45.0f, -(55.0f + rand01() * 45.0f));
+            g_wx[slot].life = 4.0f;
+        } else {
+            float wind = g_world.weather == WORLD_WEATHER_STORM ? 120.0f : 45.0f;
+            g_wx[slot].vel = v3(wind, 0.0f, g_world.weather == WORLD_WEATHER_STORM ? -(780.0f + rand01() * 120.0f) : -(640.0f + rand01() * 100.0f));
+            g_wx[slot].life = 1.25f;
+        }
+    }
+}
+
+static void world_tick(float dt) {
+    if (game_is_server() && g_world.cycle) {
+        g_world.hour += dt * (24.0f / 480.0f);
+        if (g_world.hour >= 24.0f) g_world.hour -= 24.0f;
+    }
+    if (g_world.flash > 0.0f) g_world.flash -= dt;
+    if (!g_dedicated && g_world.weather == WORLD_WEATHER_STORM) {
+        g_world.next_flash -= dt;
+        if (g_world.next_flash <= 0.0f) {
+            g_world.flash = 0.09f;
+            g_world.next_flash = 4.0f + rand01() * 5.0f;
+        }
+    } else {
+        g_world.next_flash = 2.0f;
+    }
+}
+
+static void world_send_all(void) {
+    PkWorld pk;
+    memset(&pk, 0, sizeof(pk));
+    pk.h = net_header(PK_WORLD);
+    pk.cycle = (uint8_t)(g_world.cycle ? 1 : 0);
+    pk.weather = (uint8_t)(g_world.weather % WORLD_WEATHER_COUNT);
+    pk.hour = g_world.hour;
+    net_send(NULL, &pk, sizeof(pk));
+}
+
+static int glow(ColVert *v, vec3 c, vec3 r, vec3 u, float s, unsigned int col, int segs);
+
+static void draw_weather(void) {
+    if (g_dedicated || g_world.weather == WORLD_WEATHER_CLEAR) return;
+    int n = 0;
+    for (int i = 0; i < MAX_WX; i++) n += g_wx[i].life > 0.0f;
+    if (!n) return;
+    float cy = cosf(G.cam.yaw * DEG2RAD), sy = sinf(G.cam.yaw * DEG2RAD);
+    float cp = cosf(G.cam.pitch * DEG2RAD), sp = sinf(G.cam.pitch * DEG2RAD);
+    vec3 r = v3(sy, -cy, 0.0f), u = v3(-cy * sp, -sy * sp, cp);
+    sceGuEnable(GU_BLEND);
+    sceGuDepthMask(GU_FALSE);
+    if (g_world.weather == WORLD_WEATHER_SNOW) {
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+        ColVert *v = sceGuGetMemory(sizeof(ColVert) * MAX_WX * 12);
+        int nv = 0;
+        for (int i = 0; i < MAX_WX; i++) {
+            if (g_wx[i].life <= 0.0f) continue;
+            unsigned int a = (unsigned int)(clampf(g_wx[i].life, 0.0f, 1.0f) * 210.0f);
+            nv += glow(v + nv, g_wx[i].pos, r, u, 2.2f, (a << 24) | 0xFFFFFFu, 4);
+        }
+        if (nv) sceGumDrawArray(GU_TRIANGLES, COLVERT_FMT, nv, 0, v);
+    } else {
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+        ColVert *v = sceGuGetMemory(sizeof(ColVert) * MAX_WX * 2);
+        int nv = 0;
+        unsigned int col = g_world.weather == WORLD_WEATHER_STORM ? 0xA0FFDCB4u : 0x78FFDCB4u;
+        for (int i = 0; i < MAX_WX; i++) {
+            if (g_wx[i].life <= 0.0f) continue;
+            vec3 a = g_wx[i].pos, b = v3_mad(a, g_wx[i].vel, -0.035f);
+            v[nv++] = (ColVert){col, a.x, a.y, a.z};
+            v[nv++] = (ColVert){col, b.x, b.y, b.z};
+        }
+        if (nv) sceGumDrawArray(GU_LINES, COLVERT_FMT, nv, 0, v);
+    }
+    sceGuDisable(GU_BLEND);
+    sceGuDepthMask(GU_FALSE);
+}
+
+// The map's fog, pulled in to hide where drawing stops when the draw distance is shorter, tinted by the world
 static void apply_fog(void) {
     const PmapInfo *in = G.map.info;
     float vd = view_distance();
     if (vd >= in->fog_end) {
-        gfx_set_fog(in->fog_start, in->fog_end, in->fog_abgr);
+        gfx_set_fog(in->fog_start, in->fog_end, world_fog_color(in->fog_abgr));
         return;
     }
-    unsigned int col = in->fog_end > in->fog_start ? in->fog_abgr : in->sky_abgr;
+    unsigned int col = world_fog_color(in->fog_end > in->fog_start ? in->fog_abgr : in->sky_abgr);
     gfx_set_fog(fminf(in->fog_start, vd * 0.55f), vd, col);
 }
 
@@ -8795,6 +10620,42 @@ static unsigned int beam_core(unsigned int c) {
     unsigned int out = 0xFF000000u;
     for (int k = 0; k < 24; k += 8) out |= ((((c >> k) & 0xFFu) + 3u * 255u) / 4u) << k;
     return out;
+}
+
+// The Blueprint tool's placement preview: a wire box around each prop where the group would land.
+static void draw_blueprint_ghost(void) {
+    if (!g_bp.active || G.weapon != WEAPON_TOOLGUN || G.tool != TOOL_BLUEPRINT) return;
+    Aim a = aim_trace(USE_RANGE);
+    if (!a.hit_world && a.body < 0) return;
+    vec3 origin = blueprint_place_origin(a.point);
+    quat base = yaw_quat(G.yaw + g_bp.yaw_offset);
+    unsigned int col = g_settings.grid_snap > 0 ? 0xFF40E0FF : 0xFFA0A0A0;
+    static const int edge[12][2] = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7}, {7, 6}, {6, 4},
+                                    {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    for (int k = 0; k < g_build.num_props; k++) {
+        const BuildProp *p = &g_build.props[k];
+        int model = model_by_name(p->name, p->cat);
+        PpakModel tmp;
+        const PpakModel *md = model >= 0 ? model_info(model, &tmp) : NULL;
+        if (!md) continue;
+        vec3 mins = v3(md->mins[0], md->mins[1], md->mins[2]), maxs = v3(md->maxs[0], md->maxs[1], md->maxs[2]);
+        vec3 half = v3_scale(v3_sub(maxs, mins), 0.5f);
+        quat rot = q_mul(base, p->rot);
+        // A body's position is the centre of its model bounds (physics.c sets offset from mins/maxs).
+        vec3 centre = v3_add(origin, q_rotate(base, p->pos));
+        vec3 corner[8];
+        for (int c = 0; c < 8; c++) {
+            vec3 v = v3((c & 1) ? half.x : -half.x, (c & 2) ? half.y : -half.y, (c & 4) ? half.z : -half.z);
+            corner[c] = v3_add(centre, q_rotate(rot, v));
+        }
+        ColVert pts[24];
+        for (int e = 0; e < 12; e++) {
+            vec3 p0 = corner[edge[e][0]], p1 = corner[edge[e][1]];
+            pts[e * 2] = (ColVert){col, p0.x, p0.y, p0.z};
+            pts[e * 2 + 1] = (ColVert){col, p1.x, p1.y, p1.z};
+        }
+        draw_lines(pts, 24, 0);
+    }
 }
 
 static void draw_beams(void) {
@@ -9282,7 +11143,7 @@ static void draw_hud(float fps) {
         const char *help = G.stage ? "R: Pick the second point" : k_tool_help[G.tool];
         // The Posers show what R will do
         const char *desc = k_tool_desc[G.tool];
-        char pick[48];
+        char pick[64];
         if (G.tool == TOOL_FACEPOSER || G.tool == TOOL_FINGERPOSER) {
             snprintf(pick, sizeof(pick), G.tool == TOOL_FACEPOSER ? "Expression: %s" : "Hand pose: %s",
                      G.tool == TOOL_FACEPOSER ? npc_face_name(g_face_sel) : npc_hand_name(g_hand_sel));
@@ -9291,6 +11152,22 @@ static void draw_hud(float fps) {
             int cm = creator_prop_model();
             snprintf(pick, sizeof(pick), "Prop: %s", cm >= 0 ? model_name(cm) : "none (Square in menu)");
             desc = pick;
+        } else if (G.tool == TOOL_BLUEPRINT) {
+            if (g_bp.active) {
+                snprintf(pick, sizeof(pick), "Blueprint: %d prop%s  Snap: %s", g_build.num_props,
+                         g_build.num_props == 1 ? "" : "s", grid_label());
+                desc = pick;
+                help = "R: Place  D-pad: Turn/Lift  L: Snap  Sq: Save  O: Cancel";
+            } else if (g_bp_up.active) {
+                desc = "Uploading blueprint to host...";
+                help = "O: Cancel";
+            } else if (g_bp_xfer.active) {
+                desc = "Getting blueprint from host...";
+                help = "O: Cancel";
+            } else {
+                snprintf(pick, sizeof(pick), "Aim at a prop  Snap: %s", grid_label());
+                desc = pick;
+            }
         }
         float w = 24 + fmaxf(fmaxf(ui_text_width(FONT_LARGE, k_tool_names[G.tool]), ui_text_width(FONT_SMALL, desc)),
                              ui_text_width(FONT_SMALL, help));
@@ -9394,12 +11271,26 @@ static void draw_pause(void) {
         options_draw(150, 60, 300, 186);
     } else if (G.pause_saves) {
         saves_draw(130, 60, 340, 186);
+    } else if (G.pause_bp) {
+        bp_menu_draw(130, 60, 340, 186);
+    } else if (G.pause_world) {
+        world_menu_draw(130, 60, 340, 186);
     } else {
-        ui_text_shadow(FONT_BOLD, 24, 74, 0xFFA0A0A0, ALIGN_LEFT, "PAUSED");
         int items[NUM_PAUSE_ITEMS], n = pause_items(items);
         const char *labels[NUM_PAUSE_ITEMS];
         for (int k = 0; k < n; k++) labels[k] = k_pause_items[items[k]];
-        menu_draw_buttons(labels, n, G.pause_sel, 88, 20);
+        ui_text_shadow(FONT_BOLD, 24, 74, 0xFFA0A0A0, ALIGN_LEFT, "PAUSED");
+        if (n <= 8) {
+            menu_draw_buttons(labels, n, G.pause_sel, 88, 20);
+        } else {
+            // Sandbox lists are longer now (Saves, Build Together, World): closer rows in the smaller font
+            for (int k = 0; k < n; k++) {
+                float ry = 90 + k * 16;
+                int sel = k == G.pause_sel;
+                if (sel) ui_hgradient(16, ry - 1, 220, 17, 0x60FFFFFF, 0x00FFFFFF);
+                ui_text_shadow(FONT_BOLD, sel ? 30 : 24, ry, sel ? 0xFFFFFFFF : 0xFFC8C8C8, ALIGN_LEFT, labels[k]);
+            }
+        }
         ui_text_shadow(FONT_SMALL, 24, 256, 0xC0FFFFFF, ALIGN_LEFT, "X Select    O / START Resume");
         ui_textf(FONT_SMALL, 474, 256, 0xA0FFFFFF, ALIGN_RIGHT, "%s  -  %d props", G.map_name, player_prop_count());
         if (G.role != ROLE_OFFLINE) {
@@ -9439,7 +11330,7 @@ static vec3 third_person_camera(vec3 eye) {
 }
 
 void game_render(float fps) {
-    gfx_begin_frame(G.map.info->sky_abgr);
+    gfx_begin_frame(world_sky_color(G.map.info->sky_abgr));
     npc_set_draw_scale(settings_lod_scale()); // Options > LOD distance
     G.cam.pos = player_eye(&G.player);
     if (G.dead_time > 0.0f) G.cam.pos.z = G.player.origin.z + 10.0f + 50.0f * fmaxf(0.0f, 1.0f - G.dead_time * 2.0f);
@@ -9494,7 +11385,9 @@ void game_render(float fps) {
     sceGuDisable(GU_TEXTURE_2D);
     draw_balloons_and_ropes();
     draw_devices();
+    draw_weather();
     draw_beams();
+    draw_blueprint_ghost();
     draw_blood();
     if (G.dead_time <= 0.0f && !third_person() && G.cam_view < 0 && G.veh < 0) draw_viewmodel();
 
@@ -9507,6 +11400,7 @@ void game_render(float fps) {
 
     ui_begin();
     if (!G.paused || g_shot_pending) {
+        world_draw_overlay();
         draw_name_tags();
         draw_hud(fps);
         draw_quick_chat();

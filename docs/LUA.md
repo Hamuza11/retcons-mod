@@ -120,6 +120,7 @@ Where the rules run (`SERVER`):
 | `OnNPCKilled(npc, attacker, inflictor)` | An NPC died (`attacker`: a player, or nil) | |
 | `PlayerUse(ply, ent)` | Use pressed, `ent` the prop in reach (or nil). In the sandbox it comes after doors and buttons; in a game, before. | `true` if you handled it |
 | `PlayerQuickChat(ply, text)` | A quick chat message (Prop Hunt's taunts) | `true` keeps it out of the chat |
+| `BlueprintPlaced(ply, props)` | The host placed one of `ply`'s blueprints (Build Together) | |
 
 On every PSP with a player (`CLIENT`):
 
@@ -272,6 +273,30 @@ Methods: `IsValid()`, `Alive()`, `GetClass()`, `GetPos()`, `SetPos(v)`, `Health(
 | `navmesh.GetNodeCount()`, `navmesh.GetNode(i)`, `navmesh.GetRandomPoint()` | The map's NPC node graph: places to walk to (`GetRandomPoint` is nil on maps without one) |
 | `util.TraceLine({start = v, endpos = v, filter = ply})` | `{Hit, HitPos, Fraction, Entity, HitWorld}`; `Entity` is a prop or player |
 
+### Addon SDK 2.0
+
+The SDK version is `game.SDK_VERSION` and `engine.SDKVersion()`, both `"2.0"`. These functions are in
+`data/lua/autorun/*.lua` addons as well as gamemodes and map scripts.
+
+| | |
+|---|---|
+| `game.GetWorldHour()` | The living world's hour, 0 to 24 (everyone sees the host's value) |
+| `game.SetWorldHour(hour)` | Server only: set the hour (0 to 24) and stop the time cycle |
+| `game.IsWorldCycle()` | `true` when the time of day moves by itself (one day in 8 minutes) |
+| `game.SetWorldCycle(on)` | Server only: turn the time cycle on or off |
+| `game.GetWeather()` | `"clear"`, `"rain"`, `"storm"` or `"snow"` |
+| `game.SetWeather(name)` | Server only: set the weather; returns `false` for an unknown name |
+| `game.Notify(text)` | Show a short note on this PSP |
+| `game.CanUseBlueprints([ply])` | Whether the host allows this player to use client blueprints (default: the local player). On a client this is always `true`; the host still decides. |
+| `effects.Spawn(kind, pos [, scale])` | Local one-shot particles at a Vector: `"sparks"`, `"smoke"` or `"fire"`. `scale` defaults to 1 (0.2 to 5). Returns `false` for an unknown kind. |
+
+The world values the server sets reach every client through `PK_WORLD`. The particles from `effects.Spawn` are
+local only; call it on each PSP that should see them (for example in `HUDPaint` or `Think`).
+
+Example addon: [docs/examples/sdk2_weather.lua](examples/sdk2_weather.lua). Copy it to `data/lua/autorun/` to try
+it. It prints the SDK version, notes client blueprint placements, sends messages about the weather, spawns
+sparks on clients and swaps clear and rain every 5 minutes on the server.
+
 ### Drawing (in `HUDPaint`)
 
 The screen is 480 x 272 (`ScrW()`, `ScrH()`).
@@ -300,6 +325,11 @@ Their source is in [psp/lua/gamemodes](../psp/lua/gamemodes): copy one into `dat
 - **Deathmatch** (`deathmatch`): everyone against everyone; first to 15 kills, or the most after ten minutes. X
   respawns you after 3 seconds. Alone, Combine soldiers fill in. The shortest of the three: a good one to start
   from.
+- **King of the Hill** (`kingofthehill`): free-for-all. Each round picks one hill (radius 240 units) and marks it
+  with a frozen yellow prop. Be the only player inside it to score 1 point a second; two or more players inside
+  contest it and nobody scores. First to 90 points wins, or the highest score after 8 minutes. X respawns you
+  after 3 seconds. Rounds restart after 8 seconds. Alone, Combine soldiers fill in as targets; they do not score
+  or contest the hill.
 
 ## Limits and tips
 

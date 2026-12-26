@@ -14,6 +14,8 @@ tools/tests/host/stubs and runs it:
   - map.c: VRAM texture packing with 16-byte padded mip levels, aligned CLUTs, sorted
     placement, exact bounds and skipping textures that do not fit.
   - collision.c: the 16-bit brush stamp counter wrapping back to 1 and clearing all stamps.
+  - builder.c: grid snapping and linked-prop collection for 2.0 building.
+  - builds.c: Build text files read and written at an exact path (network blueprint transfers).
 When no C compiler is found the tests are skipped.
 """
 
@@ -60,6 +62,9 @@ def main():
         ("VRAM texture packing", [os.path.join(TESTS, "test_vram_pack.c")],
          ["-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"]),
         ("brush stamp wrap", [os.path.join(TESTS, "test_brush_wrap.c"), os.path.join(SRC, "collision.c")], None),
+        ("builder snap and blueprints", [os.path.join(TESTS, "test_builder.c"), os.path.join(SRC, "builder.c")], None),
+        ("build temp path", [os.path.join(TESTS, "test_build_path.c"), os.path.join(SRC, "builds.c")],
+         ["-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"]),
     ]
     failures = 0
     with tempfile.TemporaryDirectory(prefix="retcons-ram-test-") as tmp:

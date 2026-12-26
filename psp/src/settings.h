@@ -28,6 +28,7 @@ typedef struct {
     int player_colour;  // profile_colour index: tints your player model and name (0: none)
     int physgun_colour; // profile_colour index for your physics gun's beam (0: GMod's blue)
     int texture_filter; // 0/1: 0 nearest texels and mips (crisp), 1 smooth filtering
+    int grid_snap;      // 0..4: off, 8, 16, 32, 64 units (settings_grid_size)
     char name[16];      // your name in games ("": the PSP's nickname)
     char gamemode[16];  // New Game's gamemode ("": Sandbox)
 } Settings;
@@ -54,6 +55,8 @@ int settings_texture_filter(void);
 // Options > LOD distance: how far props, static props and NPCs are drawn, as a multiple of the usual
 // distance (0.5 to 2; the draw distance still caps it)
 float settings_lod_scale(void);
+// Options > Grid snap: the snap size in world units, or 0 when off
+float settings_grid_size(void);
 // Options > Player model offers these, named by name(0..count-1); the game registers them once the
 // NPC pack has loaded
 void settings_set_player_models(int count, const char *(*name)(int index));

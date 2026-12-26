@@ -107,6 +107,7 @@ static struct {
     int list_ok; // as saved_ok
     float list_timer;
     char autojoin[48]; // autoload.txt "join ADDRESS": join this server as soon as Wi-Fi is up
+    int auto_adhoc; // autoload.txt "joinadhoc": join the first ad-hoc host listed
     char workshop[MAX_WORKSHOP_MAPS][32]; // the maps converted from the Workshop
     int num_workshop;
 } M;
@@ -319,6 +320,7 @@ void menu_show_online(void) {
     M.host_sel = 0;
     M.joining = 0;
     M.adding = 0;
+    M.auto_adhoc = 0;
     M.query_timer = 0.0f;
     snprintf(M.list, sizeof(M.list), "%s", DEFAULT_SERVER_LIST);
     M.list_ok = 0;
@@ -335,8 +337,22 @@ void menu_autojoin(const char *address) {
     M.joining = 0;
     M.adding = 0;
     M.num_saved = 0;
+    M.auto_adhoc = 0;
     snprintf(M.autojoin, sizeof(M.autojoin), "%s", address);
     net_set_mode(NET_MODE_INET, 0);
+    net_start();
+}
+
+void menu_autojoin_adhoc(void) {
+    M.page = PAGE_JOIN;
+    M.online = 0;
+    M.num_hosts = 0;
+    M.host_sel = 0;
+    M.joining = 0;
+    M.adding = 0;
+    M.autojoin[0] = 0;
+    M.auto_adhoc = 1;
+    net_set_mode(NET_MODE_ADHOC, 0);
     net_start();
 }
 
@@ -443,6 +459,7 @@ MenuResult menu_update(const InputState *in, float dt, char *map_out, int map_ou
                 } else {
                     M.page = PAGE_JOIN;
                     M.online = 0;
+                    M.auto_adhoc = 0;
                     M.num_hosts = 0;
                     M.host_sel = 0;
                     M.joining = 0;
@@ -457,6 +474,18 @@ MenuResult menu_update(const InputState *in, float dt, char *map_out, int map_ou
     if (M.page == PAGE_JOIN) {
         int r = net_lobby_update(dt, M.hosts, MAX_HOSTS, &M.num_hosts);
         online_query(dt);
+        if (M.auto_adhoc && !M.joining && net_poll() == NET_READY) {
+            for (int k = 0; k < M.num_hosts; k++) {
+                if (M.hosts[k].password) continue;
+                M.join_host = M.hosts[k];
+                M.sent_password = 0;
+                net_lobby_set_password("");
+                M.joining = 1;
+                net_lobby_join(&M.join_host);
+                M.auto_adhoc = 0;
+                break;
+            }
+        }
         if (M.autojoin[0] && net_poll() == NET_READY) {
             NetHost h;
             memset(&h, 0, sizeof(h));

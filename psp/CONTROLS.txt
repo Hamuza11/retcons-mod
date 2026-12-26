@@ -1,4 +1,4 @@
-HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v1.19.0)
+HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v2.0.0)
 =========================================
 
 ON FOOT                      PSP
@@ -73,7 +73,7 @@ Tool Gun
          No-Collide, Weight, Thruster, Hoverball, Explosive, Slider,
          Inflator, Deflator (resize ragdoll body parts), Camera, Wheel,
          Winch, Hydraulic, Lamp, Light, Button, Emitter (L: change effect),
-         Creator, Face Poser, Finger Poser (L: change expression / hand pose)
+         Creator, Blueprint, Face Poser, Finger Poser (L: change expression / hand pose)
   Use (D-pad Right) on a prop switches its thrusters, hoverballs, wheel
   motors, winches, hydraulics, lamps, lights and emitters. Use on a button
   switches the whole contraption it was linked to.
@@ -83,6 +83,32 @@ Creator (Tool Gun)
   Map a prop                 In the spawn menu, Square on a prop selects it
                              for Creator mode and takes out the Tool Gun
   PHX Cube is mapped by default.
+
+Blueprint (Tool Gun)
+  Copy the aimed prop and    R (no blueprint yet)
+    every prop linked to it
+    by welds, ropes, hinges
+    and the other tools
+  Place the blueprint        R (while one is ready)
+  Turn the preview           D-pad Left / Right (15 degrees a tap)
+  Raise / lower the preview  D-pad Up / Down (one grid step)
+  Change grid snap           L (Off, 8, 16, 32, 64)
+  Save it as a blueprint    Square (Blueprint 1, Blueprint 2, ...)
+  Cancel the preview         Circle
+  A wire box shows where each prop will land. The blueprint is placed at
+  the aim point, snapped to the grid. One Undo removes the whole placement.
+  Saved blueprints are in Pause > Saves like any other build, and load with
+  X or Square there. The Blueprint tool can place them again and again.
+  In multiplayer, clients can use the Blueprint tool too. The host makes the
+  copy from the real world state and sends it to that client in chunks. Circle
+  cancels a copy that is still coming. When the client presses R, the host
+  places it as that player and sends the result. One Undo removes the whole
+  placement. A client can also open Pause > Saves, pick a blueprint saved only
+  on its own PSP, and press X. The client uploads it to the host (Circle
+  cancels the upload), then places it with R like any other received copy.
+  Sharing a blueprint with other players is not in this step.
+  Duplicator placements snap to the grid too. L does not jump while a
+  blueprint preview is active.
 
 Face Poser and Finger Poser (Tool Gun)
   Pose the ragdoll you aim at R
@@ -150,7 +176,10 @@ QUICK CHAT (hold D-pad Down)
 
 
 GAMEMODES (New Game: Triangle picks one)
-  Prop Hunt, Zombie Survival, Deathmatch, or your own (data/lua/gamemodes).
+  Prop Hunt, Zombie Survival, Deathmatch, King of the Hill, or your own (data/lua/gamemodes).
+  King of the Hill         Stand alone in the yellow-marked hill to score 1 point a second;
+                            two or more players inside contest it (nobody scores). First to 90
+                            points, or the highest score after 8 minutes. X respawns you.
   Scoreboard                Hold Select
   Watching (when dead)      L / R: whose view
   Respawn                   X, when the gamemode lets you (Deathmatch);
@@ -163,7 +192,8 @@ GAMEMODES (New Game: Triangle picks one)
 
 PAUSE MENU (Start)
   Resume Game, Options, Saves, Screenshot, Toggle Noclip, Freeze All Props,
-  Clean Up Props (also clears blood), Disconnect
+  Clean Up Props (also clears blood), Build Together, World, Disconnect
+  Build Together and World appear only in the games that use them (see below).
   Screenshot saves the screen (without this menu) as a PNG in PSP/PHOTO/
   HamadasMod, where the XMB's Photo app finds it.
   D-pad Up / Down to choose, X to select, Circle or Start to resume.
@@ -179,13 +209,46 @@ PAUSE MENU > SAVES (single player and hosting)
               Triangle delete it (press twice)
   One Undo takes a whole loaded build away.
 
+PAUSE MENU > SAVES (playing on a client)
+  The top row, "+ Download host build", asks the host for its whole current
+  build and saves it on this PSP as Host Build 1, Host Build 2, and so on.
+  Below it, the saves on this PSP. Press X on a save to upload it to the
+  host as a blueprint. After the upload, aim and press R with the Blueprint
+  tool; the host places it for you. Square does not load locally on a
+  client. Triangle deletes a local save (press twice). Circle goes back.
+
+
+PAUSE MENU > BUILD TOGETHER (host or client in a network game)
+  Host: first row is Client blueprint access. X changes it between
+  Everyone, Chosen players and Nobody. Below are the connected players;
+  with Chosen players, X toggles each one Allowed or Blocked. D-pad scrolls
+  the list when it is long.
+  The host allows 100 props per placement, one placement every 0.5 seconds
+  per client, and one upload every 2 seconds per client.
+  Client: shows the host's shared blueprints (every finished capture or
+  upload joins the host's library). D-pad picks one; the list scrolls when
+  there are more than six. X takes the chosen one for placement; aim and
+  press R with the Blueprint tool. Square asks the host for the list again.
+  Circle goes back.
+
+
+PAUSE MENU > WORLD (single player or the host)
+  Time of day: Day, Sunset, Night or Auto (the clock runs; one full day in
+  8 minutes). Weather: Clear, Rain, Storm or Snow. X changes the chosen row.
+  Time changes the sky, fog and screen tint; weather adds rain streaks, snow
+  flakes and storm flashes. The host's choice reaches every client. Circle
+  goes back. This is visual only: it does not change gameplay rules.
+
 
 OPTIONS
   D-pad Up / Down to choose, X or Right / Left to change, Circle to go back.
   Includes: Sound, Look speed, Invert look, God mode, Player model,
   Third-person view, NPC thinking, NPCs ignore players, Unlimited ammo,
   HEV suit, Spawn with weapons, Show HUD, Crosshair, Show FPS, Target FPS,
-  Draw distance, LOD distance, Physics quality, Updates, Credits.
+  Draw distance, LOD distance, Texture filtering, Grid snap, Physics
+  quality, Updates, Credits.
+  Grid snap: Off, 8, 16 (default), 32 or 64 units. It sets where Blueprint
+  and Duplicator props land, and how far Up / Down lifts a blueprint preview.
   Spawn with weapons: on (default), every weapon. Off, just the Hands, Physics
   Gun, Gravity Gun and Tool Gun; the spawn menu's Weapons list has the rest.
   Target FPS: 25, 30, 60 (default) or 120. The screen shows 60 at most; 120

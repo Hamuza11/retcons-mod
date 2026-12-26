@@ -49,14 +49,24 @@ typedef struct {
 
 int build_write(const char *name, const Build *b); // 0 on success
 int build_read(const char *name, Build *b);        // 0 on success
+// The same text format at an exact path, for temporary files (network blueprint transfers).
+int build_write_path(const char *path, const Build *b); // 0 on success
+int build_read_path(const char *path, Build *b);        // 0 on success
+void build_save_path(const char *name, char *out, int len); // data/saves/<name>.build
+// A safe file name from typed text: letters, digits, spaces, - and _ (leading/trailing spaces go).
+void build_clean_name(char *s);
+// "Prefix 1", "Prefix 2"...: the first name not already in data/saves.
+void build_next_free_name(const char *prefix, char *out, int len);
 
 // --- The Saves page -----------------------------------------------------------------------------
 
-enum { SAVES_NONE, SAVES_BACK, SAVES_SAVE, SAVES_LOAD_AIM, SAVES_LOAD_IN_PLACE };
+enum { SAVES_NONE, SAVES_BACK, SAVES_SAVE, SAVES_LOAD_AIM, SAVES_LOAD_IN_PLACE, SAVES_UPLOAD, SAVES_DOWNLOAD };
 
 // map: the one being played (Square loads a build in place only on its own map)
 void saves_open(const char *map);
+void saves_open_upload(const char *map); // client: pick a local save to send to the host as a blueprint
 // Returns SAVES_*; for a save or a load, name gets the build's name. The page stays open after a save.
+// In upload mode (clients), row 0 downloads the host's current build and X on a save uploads it as a blueprint.
 int saves_update(const InputState *in, char *name, int name_len);
 void saves_frame(void); // between gfx_end_frame() and gfx_present(): the on-screen keyboard
 void saves_draw(float x, float y, float w, float h);

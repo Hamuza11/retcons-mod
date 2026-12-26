@@ -4,7 +4,7 @@
 
 Hamada's Mod is a physics sandbox for the Sony PSP, written from scratch in C. It draws directly with the
 PSP's GE graphics chip and includes its own physics, ragdolls, audio mixer, NPCs, Lua scripting, and
-multiplayer. The current release is **1.19.0** (also shown in the corner of the main menu; the value lives in
+multiplayer. The current release is **2.0.0** (also shown in the corner of the main menu; the value lives in
 `psp/src/version.h`).
 
 The project is a renamed fork of [Retcon's Mod](https://github.com/retcon26/retcons-mod) by Retcon. Its earlier
@@ -293,8 +293,39 @@ memory stick (or internal storage on a PSP Go).
 | Triangle on an existing save | Delete it; press twice to confirm |
 
 One Undo removes a whole loaded build. Props are matched by name, so full-detail saves also load with PSP-1000
-packs; anything absent from the installed packs is skipped. In multiplayer, only the host can save or load
-because the host owns the world state.
+packs; anything absent from the installed packs is skipped. In multiplayer, the host saves and loads builds
+because the host owns the world state. On a client, Pause menu > Saves lists the saves on that PSP, and X sends
+the selected save to the host as a blueprint.
+
+The **Blueprint tool** (Tool Gun > Construction) builds on the same library. Aim at a spawned prop and press R
+to copy it and every prop linked to it by active joints, then aim where it should go and press R again. A wire
+box previews each prop. While the preview is active, D-pad Left and Right turn it in 15-degree steps, D-pad Up
+and Down lift it, L cycles grid snap, Square saves the copy as `Blueprint 1`, `Blueprint 2`, and so on, and
+Circle cancels. Placement snaps to **Options > Grid snap** (Off, 8, 16, 32, or 64 units; default 16), and the
+Duplicator tool snaps too. Saved blueprints show in Pause menu > Saves and load normally.
+
+**Build Together:** multiplayer clients can use the Blueprint tool too. A client's capture is made by the host
+from the real world state and sent back as the normal Build text in 1 KB chunks. The client previews and saves
+it locally, then asks the host to place it. A client can also pick a build saved only on its own PSP in Pause
+menu > Saves and press X. The client uploads that Build text to the host, then previews it and asks the host
+to place it. The host keeps one cached copy per client, places with the client as the prop owner, and sends
+the result. One Undo removes that client's placement.
+
+**Shared blueprints, permissions and downloads** finish Build Together. Every finished capture (by the host or
+a client) or completed upload joins the host's shared library (8 entries). A client opens Pause menu > Build Together to pick one and place it back
+in the world. The host sets who may use blueprints in Pause menu > Build Together: **Everyone**, **Chosen
+players** (a per-player allow list) or **Nobody**. The host also limits one placement to 100 props, with a 0.5 s
+placement cooldown and a 2 s upload cooldown. On a client, Pause menu > Saves has a top row, **+ Download host
+build**, that saves the host's whole world build locally as `Host Build 1`, `Host Build 2`, and so on. See
+[docs/BLUEPRINTS.md](docs/BLUEPRINTS.md) for the packet layout and sharing rules. Network protocol is now 18,
+so 2.0.0 builds need each other and a matching dedicated server.
+
+**Living worlds** add optional time of day and weather. In single player or as host, Pause menu > World picks
+Day, Sunset, Night or Auto time (one full day in 8 minutes) and Clear, Rain, Storm or Snow weather. Time changes
+the sky, fog and screen tint; weather adds rain streaks, snow flakes and storm flashes. The host's state goes to
+every client. Gameplay rules do not change. Lua addons use the Addon SDK 2.0 functions in
+[docs/LUA.md](docs/LUA.md). The new particles also show fire and smoke after explosions, sparks and smoke where
+bullets hit, and muzzle smoke from your own gun.
 
 ## Screenshots
 
@@ -323,6 +354,10 @@ press L or R after death to change which player you watch.
   node graph work best (`gm_construct`, `gm_flatgrass`, and the HL2 campaign).
 - **Deathmatch:** free-for-all. The first player to 15 kills wins, or the leader wins after ten minutes. When
   played alone, Combine soldiers join as opponents.
+- **King of the Hill:** free-for-all. Each round picks one hill, marked by a frozen yellow prop; be the only
+  player inside it to score 1 point a second. A contested hill scores nothing. First to 90 points wins, or the
+  highest score after 8 minutes. Rounds restart after 8 seconds. Alone, Combine soldiers join as targets and do
+  not score or contest the hill.
 
 Dedicated servers enable a mode with `gamemode prophunt` in `server.cfg`, or `gamemode NAME` in the console.
 
@@ -782,6 +817,7 @@ its changes, and multiplayer compatibility.
 
 | Version | Highlights |
 |---|---|
+| 2.0.0 | Blueprint tool and library, grid snap, ghost preview, Build Together (client capture, upload, placement, shared library, permissions, host build download), living worlds and particles, Addon SDK 2.0, King of the Hill (protocol 18) |
 | 1.19.0 | Tool Gun Creator mode, one shared 480-triangle limit for low-detail first-person weapons and arms, smaller low-detail and Workshop maps with PMAP v7 |
 | 1.18.0 | LZMA-packed RPKX data, in-place upgrades with `packdata`, 128 MB playable data builder `fitdata`, Ubuntu release scripts, PSP-1000 `.low` files, faster loading and ragdolls |
 | 1.17.0 | Zlib-packed RPKZ files, in-place compaction with `packdata`, data storage report, and support for reading old data |
@@ -809,16 +845,26 @@ its changes, and multiplayer compatibility.
 - Ad-hoc and Wi-Fi multiplayer, Linux dedicated servers, server list, profiles and name tags, synced ragdolls,
   doors for every player, quick chat, voice chat, and up to 7 players on a dedicated server.
 - Saves, screenshots, achievements, options such as unlimited ammo, HEV suit, and spawn with weapons, Target
-  FPS, LOD distance, and updates over Wi-Fi.
+  FPS, LOD distance, Grid snap, and updates over Wi-Fi.
+- Precision Building: Blueprint tool with linked-prop capture, ghost preview, rotate and lift controls, auto-named
+  blueprint library saves, and grid snapping for blueprints and the Duplicator.
+- Build Together: clients capture and place blueprints through the host. The host caches one Build text copy per
+  client and serves it in 1 KB chunks with a pull-and-retry transfer. Clients can also upload a build saved only
+  on their own PSP; the host checks the chunks, caches the Build text, and places it as that player with their
+  ownership and Undo. The host keeps a shared library of 8 blueprints, controls access (Everyone, Chosen
+  players, Nobody) and limits placement to 100 props with short cooldowns. Clients can download the host's whole
+  build to a local save. See [docs/BLUEPRINTS.md](docs/BLUEPRINTS.md).
+- Living worlds: host-chosen time of day and weather (clear, rain, storm, snow) with sky, fog, tint, rain, snow
+  and lightning effects, synced to clients; fire, smoke and spark particles for explosions, impacts and muzzle
+  flashes. Addon SDK 2.0 adds world, weather, effect, notification and blueprint-access functions plus the
+  `BlueprintPlaced` hook. New Lua mode: King of the Hill.
 - Workshop maps and addon toggles, custom characters, storage report, RPKZ and RPKX compression, `packdata`,
   `fitdata`, and PS2 support through 1.8.0 (now frozen at engine 1.3.0).
 
 **Planned**
 
-- Effects: metal sparks, smoke, fire after explosions, muzzle smoke, and tracer impacts.
+- Dedicated server parity for 2.0 (protocol 18, shared blueprints, access controls, living worlds and SDK 2.0).
 - More player customization: model skins and bodygroups, in addition to player models and player and Physics
   Gun colours.
-- Build sharing: send saved builds to other players over ad-hoc, Wi-Fi, or a dedicated server, and let joining
-  players save and load builds (currently host-only).
 - Native Windows build of `retcons-mod-server` (it runs on Linux and WSL today).
-- Day, night, and weather options with fog and rain, built on `gm_construct_13`'s fog.
+- More living-world effects and gameplay uses for time of day and weather.

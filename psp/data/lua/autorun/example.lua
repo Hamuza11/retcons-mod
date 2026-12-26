@@ -9,6 +9,12 @@
 --   ent:GetPos()  ent:SetVelocity(Vector(x, y, z))  ent:SetColor(r, g, b)  ent:Freeze(true)  ent:Remove()
 --   player.GetAll()  LocalPlayer()  ply:Nick()  ply:Health()  ply:GetPos()  ply:Give("smg")
 --   draw.Text(x, y, text [, Color(r, g, b) [, TEXT_ALIGN_CENTER [, "bold"]]])   (inside "HUDPaint")
+--
+-- Addon SDK 2.0 (docs/LUA.md, docs/examples/sdk2_weather.lua):
+--   engine.SDKVersion()  game.Notify(text)  game.CanUseBlueprints(ply)
+--   game.GetWorldHour()  game.SetWorldHour(h)  game.IsWorldCycle()  game.SetWorldCycle(on)
+--   game.GetWeather()  game.SetWeather("clear" | "rain" | "storm" | "snow")
+--   effects.Spawn("sparks" | "smoke" | "fire", pos [, scale])   hook.Add("BlueprintPlaced", ...)
 
 -- Press Use (D-pad Right) while aiming at a prop to launch it into the air. Only in the sandbox: hooks
 -- run before a gamemode's own methods, and Prop Hunt's props need Use to hide.

@@ -637,6 +637,57 @@ static int e_dedicated(lua_State *s) {
     return 1;
 }
 
+// --- SDK 2.0: living worlds, effects, notifications and blueprint access -------------------------------
+static int e_world_hour(lua_State *s) {
+    lua_pushnumber(s, game_world_hour());
+    return 1;
+}
+
+static int e_world_set_hour(lua_State *s) {
+    game_world_set_hour((float)luaL_checknumber(s, 1));
+    return 0;
+}
+
+static int e_world_cycle(lua_State *s) {
+    lua_pushboolean(s, game_world_cycle());
+    return 1;
+}
+
+static int e_world_set_cycle(lua_State *s) {
+    game_world_set_cycle(lua_toboolean(s, 1));
+    return 0;
+}
+
+static int e_world_weather(lua_State *s) {
+    lua_pushstring(s, game_world_weather());
+    return 1;
+}
+
+static int e_world_set_weather(lua_State *s) {
+    lua_pushboolean(s, game_world_set_weather(luaL_checkstring(s, 1)));
+    return 1;
+}
+
+static int e_effect(lua_State *s) {
+    const char *kind = luaL_checkstring(s, 1);
+    vec3 pos = vec_args(s, 2);
+    float scale = (float)luaL_optnumber(s, 5, 1.0);
+    lua_pushboolean(s, game_effect_spawn(kind, pos, scale));
+    return 1;
+}
+
+static int e_can_blueprint(lua_State *s) {
+    int slot = (int)luaL_optinteger(s, 1, -1);
+    if (slot < 0) slot = game_pl_local();
+    lua_pushboolean(s, slot >= 0 && game_can_use_blueprints(slot));
+    return 1;
+}
+
+static int e_toast(lua_State *s) {
+    game_message(luaL_checkstring(s, 1));
+    return 0;
+}
+
 // --- draw.*: inside HUDPaint ---------------------------------------------------------------------------
 
 static int font_arg(lua_State *s, int i) {
@@ -764,7 +815,10 @@ int script_start(const char *map_name, const char *mode, int server, int client)
         {"npc_remove", e_npc_remove}, {"npc_max", e_npc_max}, {"npc_types", e_npc_types}, {"spawns", e_spawns},
         {"spawn", e_spawn}, {"nav_count", e_nav_count}, {"nav_node", e_nav_node}, {"trace", e_trace},
         {"cleanup", e_cleanup}, {"button", e_button}, {"achieve", e_achieve}, {"dedicated", e_dedicated},
-        {"error", l_error}, {NULL, NULL}};
+        {"world_hour", e_world_hour}, {"world_set_hour", e_world_set_hour}, {"world_cycle", e_world_cycle},
+        {"world_set_cycle", e_world_set_cycle}, {"world_weather", e_world_weather},
+        {"world_set_weather", e_world_set_weather}, {"effect", e_effect}, {"can_blueprint", e_can_blueprint},
+        {"toast", e_toast}, {"error", l_error}, {NULL, NULL}};
     static const luaL_Reg draw[] = {{"Text", l_draw_text}, {"SimpleText", l_draw_text}, {"Rect", l_draw_rect},
                                     {"RoundedBox", l_draw_rounded}, {"TextWidth", l_draw_text_width}, {NULL, NULL}};
     register_lib("_E", e);
@@ -930,6 +984,14 @@ int script_quick_chat(int s, const char *text) {
     int r = lua_toboolean(L, -1);
     lua_pop(L, 1);
     return r;
+}
+
+void script_blueprint_placed(int s, int props) {
+    if (!L || !g_server) return;
+    push_player(s);
+    lua_pushinteger(L, props > 0 ? props : 0);
+    call_hook("BlueprintPlaced", 2);
+    lua_pop(L, 1);
 }
 
 int script_nw_pack(char *out, int max) {

@@ -28,6 +28,7 @@ void script_entity_damage(int body, int attacker, float amount); // EntityTakeDa
 void script_npc_killed(int npc, int type, int attacker);         // OnNPCKilled
 int script_select_spawn(int s, vec3 *pos, float *yaw);           // PlayerSelectSpawn: 0 for the map's own
 int script_quick_chat(int s, const char *text);                  // PlayerQuickChat: 1 keeps it out of the chat
+void script_blueprint_placed(int s, int props);                  // BlueprintPlaced(ply, props) after a host placement
 // The gamemode's networked variables (SetGlobalInt, ply:SetNWInt...): the host packs them for PK_GMSTATE,
 // clients unpack them
 int script_nw_pack(char *out, int max);

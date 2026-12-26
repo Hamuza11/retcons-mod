@@ -9,6 +9,7 @@ another protocol don't show up in Join Game or Online Servers.
 
 | Version | Date | Plays with | In short |
 |---|---|---|---|
+| [2.0.0](#200) | 2026-12-26 | 2.0.0 only (protocol 18) | Precision Building, Blueprint library, Build Together (capture, upload, placement, shared library, permissions, host build download), living worlds and particles, Addon SDK 2.0, King of the Hill |
 | [1.19.0](#1190) | 2026-12-24 | 1.12.0 – 1.19.0 | Tool Gun Creator mode, shared low-detail view-model budget, smaller low-detail maps (PMAP v7) |
 | [1.18.0](#1180) | 2026-12-23 | 1.12.0 – 1.18.0 | LZMA-packed data (RPKX), in-place upgrades, and `fitdata` for a playable folder under 128 MB |
 | [1.17.0](#1170) | 2026-12-23 | 1.12.0 – 1.17.0 | Smaller data on the Memory Stick: zlib-packed files, in-place compaction, storage report |
@@ -45,8 +46,78 @@ another protocol don't show up in Join Game or Online Servers.
 | [1.0.1](#101) | before 2026-10-11 | not recorded | Ragdoll crash fixes |
 | [1.0.0](#100) | before 2026-10-11 | not recorded | Version label, new options, more ragdolls |
 
-## Unreleased
+## 2.0.0
 
+- **Build Together (2.0.0, capture and placement):** multiplayer clients can use the Blueprint tool through
+  the host. A client's R capture sends `CMD_BLUEPRINT_CAPTURE` with the aimed body and the client's yaw. The host
+  captures the linked props from its real world state, writes the normal Build text to a per-slot temporary
+  file, and serves it to that client only. `PK_BLUEPRINT` carries one 1 KB chunk (or a short message). The
+  client pulls the next chunk with `CMD_BLUEPRINT_CHUNK` and retries after 0.6 seconds, so a lost UDP packet is
+  repeated; it ignores stale transfer ids and gives up after 12 seconds without progress. It reads the finished
+  text with `build_read_path()`, previews it, can save it as `Blueprint N` locally, and sends
+  `CMD_BLUEPRINT_PLACE` with the transfer id, origin and yaw. The host validates the id against that player's
+  cached copy, reads the file, and calls `build_place()` as that player. The new props belong to that player and
+  their group Undo removes them. The host sends success or failure as a `PK_BLUEPRINT` message, and a client's
+  tool HUD shows transfer status and Circle cancel.
+- **Build Together (2.0.0, client blueprint upload):** on a client, Pause menu > Saves lists the saves on that
+  PSP and X on a save sends it to the host as a blueprint. The client sends `PK_BLUEPRINT_UP` chunks carrying
+  its upload id, total bytes, chunk number and Build text. The host writes them to `data/bp_up_<slot>.tmp`,
+  acknowledges each chunk with a `PK_BLUEPRINT` upload-ack message, and ignores gaps or repeats safely. After the
+  last chunk it validates the Build text with `build_read_path()`, writes the canonical cache to
+  `data/bp_host_<slot>.tmp`, and returns a new placement id with an upload-done message. The client then gets
+  the normal placement preview (with the Tool Gun's Blueprint tool) and R places it through the host. Circle
+  cancels an upload, and switching tools cancels it too. The full sharing format and lifetime rules are in
+  [docs/BLUEPRINTS.md](../docs/BLUEPRINTS.md).
+- **Build Together (2.0.0, shared library, permissions and host build download):** the host keeps a shared
+  library of up to 8 completed blueprints (`data/bp_share_<0..7>.tmp`). Every finished capture (the host's own
+  too) and completed upload joins it automatically as `"Player #N"`. On a client, Pause menu > Build Together asks for the list
+  with `CMD_BLUEPRINT_SHARES` and takes one with `CMD_BLUEPRINT_GET`; the host copies it to that client's cache
+  and sends it with the normal chunks. Host Pause menu > Build Together sets client blueprint access: Everyone,
+  Chosen players (a per-slot allow list) or Nobody. Blocked clients get "The host has blocked blueprints for
+  you". The host limits one placement to 100 props, with a 0.5 s placement cooldown and a 2 s upload cooldown. A
+  client's Pause menu > Saves has a top row, **+ Download host build**, which asks with `CMD_BUILD_DOWNLOAD`, and
+  saves the whole host build locally as `Host Build 1`, `Host Build 2`, and so on. See
+  [docs/BLUEPRINTS.md](../docs/BLUEPRINTS.md).
+- **Living worlds and particles (2.0.0):** the host or a single player sets the time of day and weather in Pause
+  menu > World. Time is Day, Sunset, Night or Auto (one full day in 8 minutes); weather is Clear, Rain, Storm or
+  Snow. Time changes the sky, fog and screen tint. Rain draws streaks, snow draws flakes, and storms add flashes.
+  The host sends `PK_WORLD` (hour, cycle, weather) immediately on a change and every 0.5 seconds; clients show
+  the host's state. This is visual only and does not change gameplay rules. Explosions now throw fire, smoke and
+  sparks; bullet impacts make sparks and smoke; the local player's gun makes muzzle smoke. Dev commands:
+  `world time N`, `world hour F`, `world weather N`, `worldstatus FILE`.
+- **Addon SDK 2.0:** `engine.SDKVersion()` and `game.SDK_VERSION` ("2.0"). New Lua functions:
+  `game.GetWorldHour`, `game.SetWorldHour`, `game.IsWorldCycle`, `game.SetWorldCycle`, `game.GetWeather`,
+  `game.SetWeather`, `game.Notify`, `game.CanUseBlueprints`, and `effects.Spawn(kind, pos [, scale])` for
+  local `sparks`, `smoke` or `fire`. New server hook `BlueprintPlaced(ply, props)`. World and weather changes
+  only work on the server; clients read the host's values. Example addon in
+  [docs/examples/sdk2_weather.lua](../docs/examples/sdk2_weather.lua); reference in [docs/LUA.md](../docs/LUA.md).
+- **King of the Hill (2.0.0, new Lua gamemode):** `psp/lua/gamemodes/kingofthehill.lua` is a free-for-all mode.
+  Each round picks a hill of radius 240 units and marks it with a frozen yellow prop. A player alone in the hill
+  scores 1 point a second; two or more players inside contest it and nobody scores. First to 90 points wins, or
+  the highest score after 8 minutes; rounds restart after 8 seconds. X respawns you after 3 seconds. Alone,
+  Combine soldiers fill in as targets, and they do not score or contest the hill.
+- **Compatibility:** network protocol is now 18 (`PK_WORLD`, `CMD_BLUEPRINT_SHARES`, `CMD_BLUEPRINT_GET`,
+  `CMD_BUILD_DOWNLOAD`, and the `BP_FLAG_SHARES` shared list, plus the earlier protocol-17 upload and protocol-16
+  blueprint packets). 2.0.0 builds only play with other 2.0.0 builds; dedicated servers need the same protocol
+  update. `build_write_path()` and
+  `build_read_path()` add exact-path Build text helpers, and blueprints use temporary files in `data/` that are
+  removed on completion, cancel, timeout, leave, or game end. A host test covers the temp path read/write. Two
+  PPSSPPHeadless peers on one machine passed six flows end to end: capture/place (16 props, 15 links, four
+  chunks, byte-identical client save); upload/place from a client-only save; shared-library take/place plus
+  host build download (both builds have 16 props and 15 links); blocked access (client gets the blocked note,
+  host owns 0 client props); Pause > Saves top-row host build download (16 props, 15 links); and living-world
+  sync (client receives hour 21, weather snow). A single-player headless run loaded King of the Hill with its
+  HUD and score, and an autorun SDK test set hour 21 and snow through the new Lua API.
+- **Precision Building (2.0.0):** Options > Grid snap adds Off, 8, 16 (default), 32 and 64 units.
+  Blueprint and Duplicator placements snap to the grid. The Tool Gun's Construction group has a new Blueprint
+  tool: R copies the aimed spawned prop and every spawned prop linked to it by active joints (welds, ropes,
+  ball sockets, elastics, sliders and the rest), keeping forces, devices and joints in the existing Build
+  format. The preview draws a wire box for each prop. While a preview is active, D-pad Left / Right turns it
+  in 15-degree steps, D-pad Up / Down lifts it by one grid step, L cycles grid snap, Square saves the copy to
+  the build library as Blueprint 1, Blueprint 2 and so on, Circle cancels, and R places it with one-step undo.
+  Saved blueprints use the normal Saves list and load there too. In multiplayer, clients use the same tool
+  through the host (see Build Together above). A host test covers snapping and linked-prop collection, and a
+  headless PPSSPP smoke test captured, saved, previewed and placed one prop.
 - **Converter rewrite (2.0.0):** strict readers for MDL, VVD, VTX, VTF, VMT, VPK, BSP headers and WAV;
 one canonical mesh pipeline with a topology-safe simplifier and per-role budgets; linear-light texture
 resizing, mipmaps and palette work with material/error reporting; a split map builder with BSP validation

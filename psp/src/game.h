@@ -114,6 +114,15 @@ float game_trace(vec3 a, vec3 b, int skip, vec3 *hit, int *body, int *slot);
 void game_cleanup_map(void);
 int game_button_down(const char *name); // this PSP's buttons ("select", "l", "r"...), for HUDs
 void game_achievement(const char *id);  // a gamemode's achievement for this PSP's player
+// Living worlds (server sets; clients/packets copy) and particle effects (local visual)
+float game_world_hour(void);
+int game_world_cycle(void);
+const char *game_world_weather(void);
+void game_world_set_hour(float hour);
+void game_world_set_cycle(int on);
+int game_world_set_weather(const char *name); // 1 if accepted
+int game_effect_spawn(const char *kind, vec3 pos, float scale); // 1 if accepted
+int game_can_use_blueprints(int slot);
 GameResult game_update(const InputState *in, float dt);
 void game_render(float fps);
 void game_end(void);

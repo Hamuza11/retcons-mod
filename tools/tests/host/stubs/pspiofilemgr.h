@@ -13,3 +13,5 @@ typedef struct {
 SceUID sceIoDopen(const char *dir);
 int sceIoDread(SceUID fd, SceIoDirent *dir);
 int sceIoDclose(SceUID fd);
+int sceIoMkdir(const char *dir, int mode);
+int sceIoRemove(const char *path);

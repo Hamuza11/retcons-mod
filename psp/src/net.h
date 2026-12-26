@@ -16,7 +16,7 @@
 #define NET_PORT 18256
 #define NET_LIST_PORT 18257 // server lists (retcons-mod-server in list mode)
 #define NET_LIST_MAX 64     // servers in one list answer
-#define NET_VERSION 15 // 2: rope packets name the joint type (sliders); 3: player models;
+#define NET_VERSION 18 // 2: rope packets name the joint type (sliders); 3: player models;
                        // 4: the host's ragdolls sent to clients, and their physics gun holds; 5: vehicles;
                        // 6: Profile colours, mingebags; 7: TF2 teams (NPC numbers moved); 8: devices, hydraulics;
                        // 9: Wi-Fi and dedicated servers (PK_INFO, beacon flags); 10: AR2, crossbow, RPG, grenades,
@@ -24,7 +24,11 @@
                        // 12: Face and Finger Poser (CMD_RAG_POSE, RagInfo face and hands);
                        // 13: 8 player slots, server passwords (PkJoin.password, PK_FULL reasons, BEACON_PASSWORD);
                        // 14: quick chat (CMD_QUICKCHAT, CMD_GESTURE, NetPlayer.gesture);
-                       // 15: Lua gamemodes (PK_GMSTATE, PK_GMEVENTS, the gamemode in beacons and welcomes)
+                       // 15: Lua gamemodes (PK_GMSTATE, PK_GMEVENTS, the gamemode in beacons and welcomes);
+                       // 16: Build Together blueprints (PK_BLUEPRINT, CMD_BLUEPRINT_CAPTURE/CHUNK/PLACE);
+                       // 17: client blueprint upload (PK_BLUEPRINT_UP, BP_FLAG_UPLOAD_ACK/DONE);
+                       // 18: shared blueprints and access controls, client build download (CMD_BUILD_DOWNLOAD),
+                       //     living worlds (PK_WORLD: hour, cycle, weather)
 
 enum { NET_MODE_ADHOC, NET_MODE_INET };
 
@@ -76,6 +80,9 @@ enum {
     PK_PROJ,       // host -> all: rockets, bolts and bug bait in flight, and the latest explosions
     PK_GMSTATE,    // host -> all: the gamemode's rules for each player, and its networked variables
     PK_GMEVENTS,   // host -> all: the gamemode's latest messages, sounds and ammo handouts
+    PK_BLUEPRINT,  // host -> one client: a chunk of a blueprint's Build text, a shared list, or a message
+    PK_BLUEPRINT_UP, // client -> host: a chunk of a saved blueprint the client uploads for placement
+    PK_WORLD,      // host -> all: living world state (time of day, cycle, weather)
 };
 #define NET_MODE_LEN 16 // a gamemode's name (its file in data/lua/gamemodes, without .lua; "" sandbox)
 
@@ -121,6 +128,13 @@ typedef struct {
     uint32_t nonce; // new for each join attempt, so the host can tell a rejoin from a resend
     char password[16]; // a dedicated server's password ("" if none)
 } PkJoin;
+
+// Living world: hours 0..24, a slow cycle when cycle is 1, and weather 0 clear, 1 rain, 2 storm, 3 snow
+typedef struct {
+    NetHeader h;
+    uint8_t cycle, weather, pad[2];
+    float hour;
+} PkWorld;
 
 typedef struct {
     NetHeader h; // h.slot is the joining player's slot

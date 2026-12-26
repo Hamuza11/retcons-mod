@@ -102,6 +102,9 @@ static void move_saves_across(const char *eboot) {
     }
 }
 static int g_ignore_input; // set by "lockinput" in autoload.txt, for unattended test runs
+// autoload.txt "joinadhoc": game commands run after the menu joins the host
+static char g_autoload_lines[32][96];
+static int g_autoload_n;
 
 static int exit_callback(int arg1, int arg2, void *common) {
     g_running = 0;
@@ -173,7 +176,7 @@ static int run_autoload(char *status, int status_len) {
         return 0;
     }
     char line[128];
-    int started = 0;
+    int started = 0, join_adhoc = 0;
     if (fgets(line, sizeof(line), f)) {
         char nm[32];
         float c[5];
@@ -184,6 +187,10 @@ static int run_autoload(char *status, int status_len) {
         }
         if (strcmp(nm, "join") == 0 && sscanf(line, "%*s %31s", page) == 1) {
             menu_autojoin(page); // "join ADDRESS": Online Servers, joining that server
+        }
+        if (strcmp(nm, "joinadhoc") == 0) {
+            menu_autojoin_adhoc(); // "joinadhoc": Join Game, joining the first ad-hoc host
+            join_adhoc = 1;
         }
         if (strcmp(nm, "menu") == 0 && sscanf(line, "%*s %31s", page) == 1 && strcmp(page, "online") == 0) {
             menu_show_online(); // Multiplayer > Online Servers
@@ -213,7 +220,8 @@ static int run_autoload(char *status, int status_len) {
             game_set_gamemode(page);
             if (fgets(line, sizeof(line), f)) n = sscanf(line, "%31s %f %f %f %f %f", nm, &c[0], &c[1], &c[2], &c[3], &c[4]);
         }
-        if (n >= 1 && strcmp(nm, "menu") != 0 && strcmp(nm, "join") != 0 && start_game(nm, status, status_len)) {
+        if (n >= 1 && strcmp(nm, "menu") != 0 && strcmp(nm, "join") != 0 && strcmp(nm, "joinadhoc") != 0 &&
+            start_game(nm, status, status_len)) {
 
             started = 1;
             if (n == 6) game_set_view(c[0], c[1], c[2], c[3], c[4]);
@@ -223,6 +231,12 @@ static int run_autoload(char *status, int status_len) {
                 g_ignore_input = 1;
             } else if (started) {
                 game_command(line);
+            } else if (join_adhoc) {
+                if (g_autoload_n < 32) {
+                    snprintf(g_autoload_lines[g_autoload_n], sizeof(g_autoload_lines[0]), "%.95s", line);
+                    g_autoload_lines[g_autoload_n][strcspn(g_autoload_lines[g_autoload_n], "\r\n")] = 0;
+                    g_autoload_n++;
+                }
             } else {
                 update_command(line); // the updates page's test lines
             }
@@ -330,8 +344,13 @@ int main(int argc, char *argv[]) {
                 if (start_game(map, status, sizeof(status))) {
                     in_game = 1;
                     if (r == MENU_HOST_GAME) game_host();
-                    if (r == MENU_JOIN_GAME) game_join(slot, host_mac);
+                    if (r == MENU_JOIN_GAME) {
+                        game_join(slot, host_mac);
+                        for (int k = 0; k < g_autoload_n; k++) game_command(g_autoload_lines[k]);
+                    }
+                    g_autoload_n = 0;
                 } else {
+                    g_autoload_n = 0;
                     if (r == MENU_JOIN_GAME) {
                         net_stop(); // we don't have the host's map
                         snprintf(status, sizeof(status), "Can't join: you don't have the map %s", map);

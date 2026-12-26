@@ -13,13 +13,15 @@
 
 #define SETTINGS_PATH "data/settings.cfg"
 
-Settings g_settings = {1, 3, 0, 1, 0, 1, 1, 1, 4, 3, 2, 3, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, "", ""};
+Settings g_settings = {1, 3, 0, 1, 0, 1, 1, 1, 4, 3, 2, 3, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 2, "", ""};
 
 // Values with names show the name; other multi-step options show dots; 0/1 options a checkbox
 static const char *const k_dist_names[] = {"Near", "Medium", "Far", "Full"};
 static const char *const k_quality_names[] = {"Low", "Medium", "High"};
 static const char *const k_fps_names[] = {"25", "30", "60", "120"};
 static const char *const k_texture_names[] = {"Off", "On"};
+static const char *const k_grid_names[] = {"Off", "8", "16", "32", "64"};
+static const float k_grid_sizes[] = {0.0f, 8.0f, 16.0f, 32.0f, 64.0f};
 static const int k_fps[] = {25, 30, 60, 120};
 
 int settings_target_fps(void) {
@@ -35,6 +37,11 @@ float settings_lod_scale(void) {
     static const float k_scale[5] = {0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
     int i = g_settings.lod;
     return k_scale[i >= 1 && i <= 5 ? i - 1 : 2];
+}
+
+float settings_grid_size(void) {
+    int i = g_settings.grid_snap;
+    return k_grid_sizes[i >= 0 && i < 5 ? i : 2];
 }
 
 typedef struct {
@@ -67,6 +74,7 @@ static Option k_options[] = {
     {"draw_dist", "Draw distance", &g_settings.draw_dist, 1, 4, k_dist_names},
     {"lod", "LOD distance", &g_settings.lod, 1, 5, NULL}, // slider dots
     {"texture_filter", "Texture filtering", &g_settings.texture_filter, 0, 1, k_texture_names},
+    {"grid_snap", "Grid snap", &g_settings.grid_snap, 0, 4, k_grid_names},
     {"physics", "Physics quality", &g_settings.physics, 1, 3, k_quality_names},
 #ifdef PS2
     {"vu1", "VU1 renderer (faster)", &g_settings.vu1, 0, 1, NULL},

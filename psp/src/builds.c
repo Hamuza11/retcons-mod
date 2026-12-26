@@ -22,10 +22,7 @@ static void build_path(char *out, int len, const char *name) {
 
 // --- The file: one line per thing, numbers first and names last (they can have spaces) ------------
 
-int build_write(const char *name, const Build *b) {
-    sceIoMkdir(SAVES_DIR, 0777);
-    char path[96];
-    build_path(path, sizeof(path), name);
+int build_write_path(const char *path, const Build *b) {
     FILE *f = fopen(path, "w");
     if (!f) return -1;
     fprintf(f, MAGIC "\n");
@@ -60,6 +57,17 @@ int build_write(const char *name, const Build *b) {
     return ok ? 0 : -1;
 }
 
+void build_save_path(const char *name, char *out, int len) {
+    build_path(out, len, name);
+}
+
+int build_write(const char *name, const Build *b) {
+    sceIoMkdir(SAVES_DIR, 0777);
+    char path[96];
+    build_path(path, sizeof(path), name);
+    return build_write_path(path, b);
+}
+
 // Just the header and how many props: enough for the list
 static int build_peek(const char *name, char *map, int map_len, int *props) {
     char path[96], line[160];
@@ -81,9 +89,8 @@ static int build_peek(const char *name, char *map, int map_len, int *props) {
     return ok ? 0 : -1;
 }
 
-int build_read(const char *name, Build *b) {
-    char path[96], line[320];
-    build_path(path, sizeof(path), name);
+int build_read_path(const char *path, Build *b) {
+    char line[320];
     FILE *f = fopen(path, "r");
     if (!f) return -1;
     memset(b, 0, sizeof(*b));
@@ -161,6 +168,12 @@ int build_read(const char *name, Build *b) {
     return b->num_props > 0 ? 0 : -1;
 }
 
+int build_read(const char *name, Build *b) {
+    char path[96];
+    build_path(path, sizeof(path), name);
+    return build_read_path(path, b);
+}
+
 // --- The Saves page -------------------------------------------------------------------------------
 
 static struct {
@@ -169,6 +182,7 @@ static struct {
     int props;
 } g_saves[MAX_SAVES];
 static int g_num_saves;
+static int g_upload;         // client mode: the list picks a save to send to the host
 static int g_sel, g_scroll; // row 0 is "Save the current build", then the saves
 static int g_confirm = -1;  // the save Triangle was pressed on once (press again to delete)
 static char g_map[32];
@@ -202,8 +216,9 @@ void saves_refresh(void) {
     if (g_sel > g_num_saves) g_sel = g_num_saves;
 }
 
-void saves_open(const char *map) {
+static void saves_open_mode(const char *map, int upload) {
     snprintf(g_map, sizeof(g_map), "%s", map);
+    g_upload = upload;
     g_sel = g_scroll = 0;
     g_confirm = -1;
     g_msg[0] = 0;
@@ -211,15 +226,25 @@ void saves_open(const char *map) {
     saves_refresh();
 }
 
-static int find_save(const char *name) {
-    for (int i = 0; i < g_num_saves; i++) {
-        if (strcmp(g_saves[i].name, name) == 0) return i;
-    }
-    return -1;
+void saves_open(const char *map) {
+    saves_open_mode(map, 0);
+}
+
+void saves_open_upload(const char *map) {
+    saves_open_mode(map, 1);
+}
+
+static int save_exists(const char *name) {
+    char path[96];
+    build_path(path, sizeof(path), name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
 }
 
 // A file name from what was typed: letters, digits, spaces, - and _
-static void clean_name(char *s) {
+void build_clean_name(char *s) {
     char *w = s;
     for (const char *r = s; *r; r++) {
         char c = *r;
@@ -231,11 +256,11 @@ static void clean_name(char *s) {
     while (w > s && w[-1] == ' ') *--w = 0;
 }
 
-// A name nothing has yet: "Build 1", "Build 2"...
-static void next_free_name(char *out, int len) {
+// A name nothing has yet: "Build 1", "Build 2"... (works before the Saves page is opened)
+void build_next_free_name(const char *prefix, char *out, int len) {
     for (int n = 1; n < 1000; n++) {
-        snprintf(out, len, "Build %d", n);
-        if (find_save(out) < 0) return;
+        snprintf(out, len, "%s %d", prefix, n);
+        if (!save_exists(out)) return;
     }
 }
 
@@ -246,7 +271,7 @@ int saves_update(const InputState *in, char *name, int name_len) {
         char typed[BUILD_NAME_LEN];
         g_naming = 0;
         if (!osk_result(typed, sizeof(typed))) return SAVES_NONE; // cancelled
-        clean_name(typed);
+        build_clean_name(typed);
         if (!typed[0]) {
             snprintf(g_msg, sizeof(g_msg), "That name can't be used");
             return SAVES_NONE;
@@ -255,6 +280,7 @@ int saves_update(const InputState *in, char *name, int name_len) {
         return SAVES_SAVE;
     }
     int rows = g_num_saves + 1;
+    if (g_sel >= rows) g_sel = rows - 1;
     if (in->pressed & PSP_CTRL_UP) {
         g_sel = (g_sel + rows - 1) % rows;
         click = 1;
@@ -265,18 +291,22 @@ int saves_update(const InputState *in, char *name, int name_len) {
     }
     if (click) g_confirm = -1;
     int result = SAVES_NONE;
-    const int s = g_sel - 1; // the save the cursor's on, or -1 on "Save"
+    const int s = g_sel - 1; // the save the cursor's on, or -1 on the top row
     if (in->pressed & PSP_CTRL_CROSS) {
         click = 1;
         if (s < 0) {
-            char def[BUILD_NAME_LEN];
-            next_free_name(def, sizeof(def));
-            if (osk_start("Name this build", def, BUILD_NAME_LEN - 1) == 0) g_naming = 1;
+            if (g_upload) {
+                result = SAVES_DOWNLOAD;
+            } else {
+                char def[BUILD_NAME_LEN];
+                build_next_free_name("Build", def, sizeof(def));
+                if (osk_start("Name this build", def, BUILD_NAME_LEN - 1) == 0) g_naming = 1;
+            }
         } else {
             snprintf(name, name_len, "%s", g_saves[s].name);
-            result = SAVES_LOAD_AIM;
+            result = g_upload ? SAVES_UPLOAD : SAVES_LOAD_AIM;
         }
-    } else if ((in->pressed & PSP_CTRL_SQUARE) && s >= 0) {
+    } else if (!g_upload && (in->pressed & PSP_CTRL_SQUARE) && s >= 0) {
         click = 1;
         if (strcmp(g_saves[s].map, g_map) == 0) {
             snprintf(name, name_len, "%s", g_saves[s].name);
@@ -308,7 +338,7 @@ void saves_frame(void) {
 void saves_draw(float x, float y, float w, float h) {
     ui_rrect(x, y, w, h, 4, 0xF0E8E8E8);
     ui_gradient(x, y, w, 22, 0xFF8C6A3D, 0xFF6E5230);
-    ui_text(FONT_BOLD, x + 8, y + 5, 0xFFFFFFFF, ALIGN_LEFT, "Saves");
+    ui_text(FONT_BOLD, x + 8, y + 5, 0xFFFFFFFF, ALIGN_LEFT, g_upload ? "Saves - multiplayer" : "Saves");
     ui_textf(FONT_SMALL, x + w - 8, y + 6, 0xFFE0E0E0, ALIGN_RIGHT, "%d saved", g_num_saves);
     float top = y + 28;
     int rows = (int)((h - 64) / ROW_H), total = g_num_saves + 1;
@@ -320,7 +350,8 @@ void saves_draw(float x, float y, float w, float h) {
         if (sel) ui_rrect(x + 6, ry - 1, w - 12, ROW_H - 1, 3, 0xFFE6A03D);
         unsigned int tc = sel ? 0xFFFFFFFF : 0xFF303030, sub = sel ? 0xFFFFFFFF : 0xFF707070;
         if (row == 0) {
-            ui_text(FONT_BOLD, x + 12, ry, tc, ALIGN_LEFT, "+  Save the current build");
+            ui_text(FONT_BOLD, x + 12, ry, tc, ALIGN_LEFT,
+                    g_upload ? "+  Download host build" : "+  Save the current build");
             continue;
         }
         int s = row - 1;
@@ -338,6 +369,8 @@ void saves_draw(float x, float y, float w, float h) {
     }
     if (g_msg[0]) ui_text(FONT_SMALL, x + 10, y + h - 34, 0xFF2060A0, ALIGN_LEFT, g_msg);
     ui_text(FONT_SMALL, x + 10, y + h - 18, 0xFF606060, ALIGN_LEFT,
-            g_sel == 0 ? "X: save (name it)   O: back"
-                       : "X: load where you look   Square: where it was built   Triangle: delete");
+            g_upload ? (g_sel == 0 ? "X: download host build   O: back"
+                                   : "X: send blueprint   Triangle: delete   O: back")
+                     : g_sel == 0 ? "X: save (name it)   O: back"
+                                  : "X: load where you look   Square: where it was built   Triangle: delete");
 }

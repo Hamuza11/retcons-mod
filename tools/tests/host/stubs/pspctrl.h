@@ -1,3 +1,16 @@
 #pragma once
 // Host tests include settings.h through map.c, which pulls in input.h and pspctrl.h.
-// The tested code needs no controller types, so this stand-in header is empty.
+// The tested code needs no controller state, but some modules name these button bits.
+
+#define PSP_CTRL_SELECT   0x000001
+#define PSP_CTRL_START    0x000008
+#define PSP_CTRL_UP       0x000010
+#define PSP_CTRL_RIGHT    0x000020
+#define PSP_CTRL_DOWN     0x000040
+#define PSP_CTRL_LEFT     0x000080
+#define PSP_CTRL_LTRIGGER 0x000100
+#define PSP_CTRL_RTRIGGER 0x000200
+#define PSP_CTRL_TRIANGLE 0x001000
+#define PSP_CTRL_CIRCLE   0x002000
+#define PSP_CTRL_CROSS    0x004000
+#define PSP_CTRL_SQUARE   0x008000

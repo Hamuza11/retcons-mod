@@ -802,6 +802,29 @@ end
 -- A built-in gamemode's achievement for this PSP's player ("hide_in_plain_sight", "survivor", "top_frag")
 function game.UnlockAchievement(id) E.achieve(id) end
 
+-- Addon SDK 2.0: living worlds, notifications and Build Together access -------------------------------
+game.SDK_VERSION = "2.0"
+-- Living worlds (the server sets these; clients see the host's state; hour is 0..24)
+function game.GetWorldHour() return E.world_hour() end
+function game.SetWorldHour(hour) E.world_set_hour(tonumber(hour) or 12) end
+function game.IsWorldCycle() return E.world_cycle() end
+function game.SetWorldCycle(on) E.world_set_cycle(on and true or false) end
+function game.GetWeather() return E.world_weather() end
+function game.SetWeather(name) return E.world_set_weather(tostring(name)) end
+-- A short note for this PSP (print still writes a line to the screen too)
+function game.Notify(text) E.toast(tostring(text)) end
+-- Whether this player may capture, upload or place client blueprints (host controls it in Pause > Build Together)
+function game.CanUseBlueprints(ply)
+    return E.can_blueprint(ply and ply._slot or nil)
+end
+
+effects = {}
+-- One-shot local particles: "sparks", "smoke" or "fire" at pos, with an optional scale (1 is usual)
+function effects.Spawn(kind, pos, scale)
+    if not isvector(pos) then return false end
+    return E.effect(tostring(kind), pos.x, pos.y, pos.z, tonumber(scale) or 1)
+end
+
 navmesh = {}
 function navmesh.GetNodeCount() return E.nav_count() end
 function navmesh.GetNode(i) return V(E.nav_node(i)) end
@@ -819,6 +842,7 @@ function input.IsButtonDown(name) return E.button(name) end
 
 engine = {}
 function engine.ActiveGamemode() return GAMEMODE_NAME end
+function engine.SDKVersion() return game.SDK_VERSION end
 
 -- Gamemodes --------------------------------------------------------------------------------------------
 -- A gamemode file fills in GM: its settings and methods (GM:PlayerSpawn...), called after any hooks.
