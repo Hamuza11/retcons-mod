@@ -18,6 +18,8 @@ void ui_rrect(float x, float y, float w, float h, float radius, unsigned int abg
 void ui_gradient(float x, float y, float w, float h, unsigned int top, unsigned int bottom);
 void ui_hgradient(float x, float y, float w, float h, unsigned int left, unsigned int right);
 void ui_outline(float x, float y, float w, float h, unsigned int abgr);
+// A scope view: opaque black outside a circular lens of this radius, with a soft edge.
+void ui_scope(float cx, float cy, float radius);
 
 int ui_image_find(const char *name);
 // Image size in pixels (its content area), 0 if missing.

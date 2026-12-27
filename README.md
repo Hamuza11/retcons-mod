@@ -4,7 +4,7 @@
 
 Hamada's Mod is a physics sandbox for the Sony PSP, written from scratch in C. It draws directly with the
 PSP's GE graphics chip and includes its own physics, ragdolls, audio mixer, NPCs, Lua scripting, and
-multiplayer. The current release is **2.1.0** (also shown in the corner of the main menu; the value lives in
+multiplayer. The current release is **2.1.1** (also shown in the corner of the main menu; the value lives in
 `psp/src/version.h`).
 
 The project is a renamed fork of [Retcon's Mod](https://github.com/retcon26/retcons-mod) by Retcon. Its earlier
@@ -119,7 +119,7 @@ The complete list is in [psp/CONTROLS.txt](psp/CONTROLS.txt).
 | Analog stick | Walk; swim in deep water |
 | Triangle, Cross, Square, Circle | Look |
 | R | Fire or use the current primary action |
-| L | Jump; fly upward in noclip. With the Crossbow out, hold L to look through the scope instead. |
+| L | Jump; fly upward in noclip. With a scoped gun out, hold L to look through its scope instead. |
 | D-pad Left (tap) | Select next weapon |
 | D-pad Left (hold) | Reload |
 | D-pad Right (tap) | Use doors, buttons, and thrusters. With nothing to use in reach, select the previous weapon. |
@@ -143,10 +143,15 @@ push, or pull the prop. When you die, the view moves behind your own body on the
 | Gravity Gun | R pulls in and holds a prop weighing up to 250 kg from as far as 1000 units. R again drops it; L launches it. A heavier prop within 250 units gets punted instead. |
 | Tool Gun | R operates the tool selected in the spawn menu's Tools panel. |
 | Crowbar, Pistol, .357, SMG, Shotgun, AR2 | R shoots. Reload when empty, or enable Options > Unlimited ammo. The AR2 is automatic and does more damage than the SMG. |
-| Crossbow | Hold L to look through the scope: a zoomed view with a crosshair and slower look. R fires one fast bolt that drops slightly with distance and deals 100 damage. Bolts stay in walls. It reloads after each shot. |
+| Crossbow | R fires one fast bolt that drops slightly with distance and deals 100 damage. Bolts stay in walls. It reloads after each shot. It has the strongest scope. |
 | RPG | R launches a rocket that follows your aim like HL2's laser-guided rocket. It carries 3 rockets. |
 | Grenade | R throws a bouncing grenade with a 2.5-second fuse. You carry 5. |
 | Bug Bait | Tap R to throw it and draw antlions to the landing point. Hold R to squeeze it and make antlions follow you. After its first use, antlions stay friendly for the rest of the map and attack the Combine, zombies, and mingebags; headcrabs and antlion guards are unaffected. |
+
+**Scopes:** The .357 Magnum, SMG, Shotgun, AR2, Crossbow, and RPG have a scope. Hold L while the gun is
+ready to look through a round scope that zooms in and slows your look for fine aim. The gun model and the
+normal crosshair hide while you look through it, and L does not jump with these guns out. The Crossbow zooms
+in the most. The Pistol has no scope.
 
 Rockets, grenades, and the Explosive tool hurt everyone nearby, including other players. Every weapon uses
 GMod's first-person model with the citizen's arms.
@@ -318,7 +323,7 @@ players** (a per-player allow list) or **Nobody**. The host also limits one plac
 placement cooldown and a 2 s upload cooldown. On a client, Pause menu > Saves has a top row, **+ Download host
 build**, that saves the host's whole world build locally as `Host Build 1`, `Host Build 2`, and so on. See
 [docs/BLUEPRINTS.md](docs/BLUEPRINTS.md) for the packet layout and sharing rules. Network protocol is 18:
-2.0.0 and 2.1.0 builds play with each other and need a dedicated server with protocol 18.
+2.0.0 to 2.1.1 builds play with each other and need a dedicated server with protocol 18.
 
 **Living worlds** add optional time of day and weather. In single player or as host, Pause menu > World picks
 Day, Sunset, Night or Auto time (one full day in 8 minutes) and Clear, Rain, Storm or Snow weather. Time changes
@@ -817,7 +822,8 @@ its changes, and multiplayer compatibility.
 
 | Version | Highlights |
 |---|---|
-| 2.1.0 | Crossbow scope, look down while grabbing, Physics Gun launch, third-person death view, and previous weapon on a D-pad Right tap (protocol 18) |
+| 2.1.1 | Scopes on all larger guns with a round scope view, look down while grabbing, Physics Gun launch, third-person death view, and previous weapon on a D-pad Right tap (protocol 18) |
+| 2.1.0 | Crossbow scope, look down while grabbing, Physics Gun launch, third-person death view, and previous weapon on a D-pad Right tap (dev release; use 2.1.1) |
 | 2.0.0 | Blueprint tool and library, grid snap, ghost preview, Build Together (client capture, upload, placement, shared library, permissions, host build download), living worlds and particles, Addon SDK 2.0, King of the Hill |
 | 1.19.0 | Tool Gun Creator mode, one shared 480-triangle limit for low-detail first-person weapons and arms, smaller low-detail and Workshop maps with PMAP v7 |
 

@@ -1,4 +1,4 @@
-HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v2.1.0)
+HAMADA'S MOD (FORMERLY RETCON'S MOD) - CONTROLS  (v2.1.1)
 =========================================
 
 ON FOOT                      PSP
@@ -7,7 +7,7 @@ Move                         Analog nub
 Look                         Square / Circle (left /
                              right), Triangle / Cross
                              (up / down)
-Jump                         L (with the Crossbow: hold L
+Jump                         L (with a scoped gun: hold L
                                to use the scope instead)
 Crouch (toggle)              Tap D-pad Down
 Quick chat (messages and     Hold D-pad Down
@@ -62,10 +62,13 @@ Hands
   Throw                      L
   Close, light things only.
 
+Scoped guns                  Hold L to look through a round scope: a zoomed
+  .357 Magnum, SMG, Shotgun, view with a crosshair and slower look.
+  AR2, Crossbow, RPG         L does not jump with these guns out. The
+                             crossbow zooms in the most. The Pistol has no
+                             scope.
 AR2                          R fires (hold for automatic)
-Crossbow                     Hold L to look through the scope: a zoomed
-                             view with a crosshair and slower look.
-                             R fires a bolt: fast, drops a little, sticks
+Crossbow                     R fires a bolt: fast, drops a little, sticks
                              in walls. Reloads after every shot.
 RPG                          R fires a rocket. It steers towards wherever you aim
                              until it hits, so keep aiming at the target.

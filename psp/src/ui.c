@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <math.h>
 #include <malloc.h>
 #include <pspgu.h>
 #include <pspkernel.h>
@@ -288,6 +289,27 @@ void ui_outline(float x, float y, float w, float h, unsigned int c) {
     ui_rect(x, y + h - 1, w, 1, c);
     ui_rect(x, y + 1, 1, h - 2, c);
     ui_rect(x + w - 1, y + 1, 1, h - 2, c);
+}
+
+// One triangle-strip ring round the scope lens, from radius r0 (colour c0) to r1 (colour c1).
+static void scope_ring(float cx, float cy, float r0, float r1, unsigned int c0, unsigned int c1) {
+    enum { SCOPE_SEGMENTS = 64 };
+    CVert *v = sceGuGetMemory((SCOPE_SEGMENTS + 1) * 2 * sizeof(CVert));
+    for (int i = 0; i <= SCOPE_SEGMENTS; i++) {
+        float a = (float)i * (6.2831853f / SCOPE_SEGMENTS);
+        float ca = cosf(a), sa = sinf(a);
+        v[i * 2] = (CVert){c0, cx + ca * r0, cy + sa * r0, 0};
+        v[i * 2 + 1] = (CVert){c1, cx + ca * r1, cy + sa * r1, 0};
+    }
+    sceGuDrawArray(GU_TRIANGLE_STRIP, CVERT_FMT, (SCOPE_SEGMENTS + 1) * 2, 0, v);
+}
+
+void ui_scope(float cx, float cy, float radius) {
+    sceGuDisable(GU_TEXTURE_2D);
+    // A soft dark inner edge, a rounded lens edge, then black out to past the screen corners.
+    scope_ring(cx, cy, radius - 14.0f, radius - 1.0f, 0x00000000u, 0x60000000u);
+    scope_ring(cx, cy, radius - 1.0f, radius + 1.0f, 0x60000000u, 0xFF000000u);
+    scope_ring(cx, cy, radius + 1.0f, radius + 300.0f, 0xFF000000u, 0xFF000000u);
 }
 
 void ui_rrect(float x, float y, float w, float h, float r, unsigned int c) {

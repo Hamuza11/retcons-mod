@@ -72,7 +72,7 @@ static float g_flash_hold; // how long D-pad Right has been held
 static int g_flash_fired;
 #endif
 static int g_use_tap;      // D-pad Right pressed with nothing to use: a quick tap picks the previous weapon
-static int g_scoped;       // Crossbow scope up (L held): zoomed view and scope overlay
+static int g_scoped;       // a scoped gun's scope is up (L held): zoomed view and scope overlay
 static float g_phys_lhold; // Physics Gun: how long L has been held with a prop in hand
 
 #define LOOK_YAW_SPEED 150.0f  // deg/s at full speed
@@ -178,9 +178,13 @@ static const char *k_weapon_vms[WEAPON_COUNT] = {NULL, "_vm_physgun", "_vm_gravg
 // Physics gun: a tap of L freezes a prop in place; holding L launches it away (like the gravity gun's punt)
 #define PHYSGUN_LAUNCH_SPEED 1200.0f
 #define PHYSGUN_LAUNCH_HOLD 0.35f
-// Crossbow scope (hold L): a zoomed view with a scope overlay, and slower look for fine aim
-#define CROSSBOW_SCOPE_FOV 26.0f
-#define CROSSBOW_SCOPE_LOOK 0.45f
+// Scoped guns (hold L): a zoomed circular view with slower look for fine aim. 0 = no scope.
+// The larger guns have scopes; the Pistol stays without one.
+#define SCOPE_LOOK 0.45f
+static const float k_scope_fov[WEAPON_COUNT] = {
+    [WEAPON_357] = 32.0f, [WEAPON_SMG] = 36.0f, [WEAPON_SHOTGUN] = 40.0f,
+    [WEAPON_AR2] = 32.0f, [WEAPON_CROSSBOW] = 26.0f, [WEAPON_RPG] = 32.0f,
+};
 
 // HL2's weapons, roughly as they handle in GMod
 typedef struct {
@@ -8473,7 +8477,7 @@ GameResult game_update(const InputState *in, float dt) {
         in = &test_in;
     }
     g_buttons = in->held;
-    g_scoped = 0; // the crossbow scope: set again below while it is held up
+    g_scoped = 0; // a scoped gun's scope: set again below while L is held up
     later_update(dt);
     gm_local_update(dt); // what the gamemode decided: a respawn, weapons, a disguise...
     items_update(dt);
@@ -8601,9 +8605,9 @@ GameResult game_update(const InputState *in, float dt) {
         }
 #endif
         int rotating = physgun_rotating(in); // X and the stick turn the held prop instead
-        g_scoped = G.weapon == WEAPON_CROSSBOW && G.switch_time <= 0.0f && G.use_carry == 0 && !G.player.noclip &&
-                   G.veh < 0 && (in->held & PSP_CTRL_LTRIGGER); // Crossbow scope: hold L
-        float look_scale = g_scoped ? CROSSBOW_SCOPE_LOOK : 1.0f;
+        g_scoped = k_scope_fov[G.weapon] > 0.0f && G.switch_time <= 0.0f && G.use_carry == 0 && !G.player.noclip &&
+                   G.veh < 0 && (in->held & PSP_CTRL_LTRIGGER); // scoped guns: hold L
+        float look_scale = g_scoped ? SCOPE_LOOK : 1.0f;
 #ifdef PS2
         // DualShock 2: look with the right stick (squared for fine aim near the centre)
         {
@@ -8630,13 +8634,13 @@ GameResult game_update(const InputState *in, float dt) {
             cmd.pitch = G.pitch;
             int holding = G.held >= 0 || G.held_rag >= 0;
     #ifdef PS2
-            // X jumps on the DualShock (and L1, except with the gravity gun, the Camera tool or the Crossbow scope,
+            // X jumps on the DualShock (and L1, except with the gravity gun, the Camera tool or a scope,
             // where L1 is theirs)
             unsigned int jump_btn = PSP_CTRL_CROSS;
             if (G.weapon != WEAPON_GRAVGUN && !camera_tool_out() && !g_scoped) jump_btn |= PSP_CTRL_LTRIGGER;
             cmd.jump = !holding && (in->held & jump_btn);
     #else
-            // The Camera tool's and Crossbow scope's L are theirs (no jumping while scoped)
+            // The Camera tool's and a scope's L are theirs (no jumping while scoped)
             cmd.jump = !holding && !camera_tool_out() && !g_scoped && (in->held & PSP_CTRL_LTRIGGER);
     #endif
             if (!camera_tool_out() || !is_camera(G.cam_view)) G.cam_view = -1; // putting the tool away ends the camera view
@@ -11165,13 +11169,11 @@ static void draw_hud(float fps) {
         ui_rect(239, 136, 2, 2, 0xF0FFFFFF);
     }
     if (g_scoped) {
-        // Crossbow scope: black surround and crosshair lines (the health and ammo boxes sit on top)
-        ui_rect(0, 0, 480, 34, 0xFF000000);
-        ui_rect(0, 238, 480, 34, 0xFF000000);
-        ui_rect(0, 34, 110, 204, 0xFF000000);
-        ui_rect(370, 34, 110, 204, 0xFF000000);
-        ui_rect(239, 44, 2, 184, 0xC0000000);
-        ui_rect(120, 135, 240, 2, 0xC0000000);
+        // Scoped gun: a circular lens, black outside, with crosshair lines (the health and ammo boxes sit on top)
+        const float cx = 240.0f, cy = 136.0f, r = 128.0f;
+        ui_rect(cx - 1.0f, cy - r, 2.0f, r * 2.0f, 0xC0000000);
+        ui_rect(cx - r, cy - 1.0f, r * 2.0f, 2.0f, 0xC0000000);
+        ui_scope(cx, cy, r);
     }
 
     // Health box, bottom left
@@ -11435,7 +11437,7 @@ void game_render(float fps) {
         G.cam.yaw = atan2f(f.y, f.x) / DEG2RAD;
         G.cam.pitch = asinf(clampf(f.z, -1.0f, 1.0f)) / DEG2RAD;
     }
-    G.cam.fov_y = g_scoped ? CROSSBOW_SCOPE_FOV : 62.0f;
+    G.cam.fov_y = g_scoped ? k_scope_fov[G.weapon] : 62.0f;
     G.cam.zfar = view_distance() + 512.0f;
     camera_apply(&G.cam);
     sky_draw(&G.cam);
