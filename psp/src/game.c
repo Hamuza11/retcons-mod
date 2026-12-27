@@ -3,6 +3,7 @@
 #include <pspgu.h>
 #include <pspgum.h>
 #include <pspkernel.h>
+#include <ctype.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,9 @@
 #include "nav.h"
 #include "net.h"
 #include "npc.h"
+#ifndef PS2
+#include "osk.h"
+#endif
 #include "vmodel.h"
 #include "vehicle.h"
 #include "voice.h"
@@ -72,8 +76,12 @@ static float g_flash_hold; // how long D-pad Right has been held
 static int g_flash_fired;
 #endif
 static int g_use_tap;      // D-pad Right pressed with nothing to use: a quick tap picks the previous weapon
-static int g_scoped;       // a scoped gun's scope is up (L held): zoomed view and scope overlay
+static int g_scoped;       // a scoped gun's scope is on: zoomed view and scope overlay
+static int g_scoped_snd;   // the scope was on last frame: plays the scope click when that changes
+static int g_scope_on;     // the scope toggle: two quick taps of D-pad Down turn it on and off
+static float g_down_tap;   // a waiting D-pad Down tap: seconds since it was let go (a second quick tap toggles the scope), or -1
 static float g_phys_lhold; // Physics Gun: how long L has been held with a prop in hand
+static int g_l_throw;      // a prop was just thrown or frozen with L: the rest of that L hold must not jump
 
 #define LOOK_YAW_SPEED 150.0f  // deg/s at full speed
 #define LOOK_PITCH_SPEED 110.0f
@@ -86,9 +94,16 @@ static float g_phys_lhold; // Physics Gun: how long L has been held with a prop 
 // Spawn menu grid entries past the prop model numbers: NPCs and ragdolls by NPC type
 #define GRID_NPC 100000
 #define GRID_RAG 200000
-#define GRID_WEAPON 300000 // spawn menu grid entries: GRID_WEAPON + Weapon
-#define RECENT_MAX 12   // the spawn menu's Recent list
-#define RECENT_CAT (-2) // G.cat for it
+#define GRID_WEAPON 300000  // + Weapon
+#define GRID_TOOL 400000    // + Tool (for the search and favourites lists)
+#define GRID_STARTER 500000 // + starter build index
+#define RECENT_MAX 12       // the spawn menu's Recent list
+#define RECENT_CAT (-2)     // G.cat for it
+#define FAV_CAT (-3)        // the spawn menu's Favourites list
+#define SEARCH_CAT (-4)     // name search results
+#define STARTER_CAT (-5)    // the built-in starter builds
+#define FAV_MAX 48          // favourites kept in data/favourites.cfg
+static int g_fav[FAV_MAX], g_fav_n, g_fav_loaded; // grid item numbers of the favourites
 #define PHYSGUN_MIN_DIST 32.0f
 #define PHYSGUN_MAX_DIST 2000.0f
 #define PHYSGUN_PULL 14.0f
@@ -175,12 +190,13 @@ static const char *k_weapon_vms[WEAPON_COUNT] = {NULL, "_vm_physgun", "_vm_gravg
 #define HANDS_MAX_MASS 35.0f
 #define HANDS_RANGE 96.0f
 #define HANDS_THROW_SPEED 500.0f
-// Physics gun: a tap of L freezes a prop in place; holding L launches it away (like the gravity gun's punt)
+// Physics gun: a tap of L throws a prop away; holding L freezes it in place (GMod's right click)
 #define PHYSGUN_LAUNCH_SPEED 1200.0f
-#define PHYSGUN_LAUNCH_HOLD 0.35f
-// Scoped guns (hold L): a zoomed circular view with slower look for fine aim. 0 = no scope.
+#define PHYSGUN_FREEZE_HOLD 0.35f
+// Scoped guns (double-tap D-pad Down to toggle): a zoomed circular view with slower look for fine aim.
 // The larger guns have scopes; the Pistol stays without one.
 #define SCOPE_LOOK 0.45f
+#define SCOPE_TAP_TIME 0.35f // D-pad Down tap wait: a second tap within this time toggles the scope, or the tap crouches
 static const float k_scope_fov[WEAPON_COUNT] = {
     [WEAPON_357] = 32.0f, [WEAPON_SMG] = 36.0f, [WEAPON_SHOTGUN] = 40.0f,
     [WEAPON_AR2] = 32.0f, [WEAPON_CROSSBOW] = 26.0f, [WEAPON_RPG] = 32.0f,
@@ -538,6 +554,8 @@ static struct {
     int qrow;        // cursor in the spawnlists panel (panel_rows: a list or a game's header)
     int group_open;  // the game whose spawnlists show under its header (k_games index), or -1
     int recent[RECENT_MAX], recent_n; // last things spawned from the menu, newest first
+    char search[24]; // spawn menu name search typed in with the keyboard
+    int search_wait; // the on-screen keyboard is open for the search
     int grid_sel;
     int grid_scroll;
     int tool_row;    // row in the tools panel
@@ -749,6 +767,10 @@ static void qmenu_test_state(void);
 static void qmenu_test_list(const char *name);
 static int grid_items(int *out);
 static void qmenu_test_pick(int k);
+static void qmenu_search_show(const char *query);
+static void fav_toggle(int item);
+static int starter_place(int i);
+static Tool tool_at_row(int row);
 static int shoot(int weapon, vec3 eye, vec3 f, uint32_t seed, int world, int effects);
 static vec3 view_right(void);
 // autoload.txt test commands: the last prop "spawnat" made, and "autodrive"'s held stick
@@ -1104,6 +1126,17 @@ static void load_shared(void) {
     G.snd.weld = snd_find("weld");
     for (int i = 0; i < NUM_SURF; i++) G.snd.impact[i] = snd_find(k_impact_sounds[i]);
     for (int w = 0; w < WEAPON_COUNT; w++) G.snd.fire[w] = k_ws[w].fire_snd ? snd_find(k_ws[w].fire_snd) : -1;
+    // A sound pack can be missing a gun's firing sound (an old or incomplete pack). Never leave a gun
+    // silent for that: use the Pistol's sound, or another gun's sound the pack has.
+    int fallback_fire = G.snd.fire[WEAPON_PISTOL];
+    for (int w = WEAPON_PISTOL; w < WEAPON_COUNT && fallback_fire < 0; w++) {
+        if (k_ws[w].fire_snd && G.snd.fire[w] >= 0) fallback_fire = G.snd.fire[w];
+    }
+    if (fallback_fire >= 0) {
+        for (int w = 0; w < WEAPON_COUNT; w++) {
+            if (k_ws[w].fire_snd && G.snd.fire[w] < 0) G.snd.fire[w] = fallback_fire;
+        }
+    }
     G.snd.crowbar_hit = snd_find("crowbar_hit");
     G.snd.reload = snd_find("reload");
     G.snd.pump = snd_find("shotgun_pump");
@@ -1381,6 +1414,9 @@ int game_start(const char *map_name, char *err, int err_len) {
     G.undo_count = 0;
     G.qmenu = 0;
     G.paused = 0;
+    G.search[0] = 0;
+    G.search_wait = 0;
+    g_fav_loaded = 0; // the favourites file is read again when the spawn menu opens
     memset(&g_qc, 0, sizeof(g_qc)); // no quick chat wheel left open from the last game
     G.dupe_model = -1;
     memset(&g_bp, 0, sizeof(g_bp));
@@ -1411,8 +1447,12 @@ int game_start(const char *map_name, char *err, int err_len) {
     G.was_on_ground = 1;
     G.switch_time = 0.0f;
     g_scoped = 0;
+    g_scoped_snd = 0;
+    g_scope_on = 0;
+    g_down_tap = -1.0f;
     g_use_tap = 0;
     g_phys_lhold = 0.0f;
+    g_l_throw = 0;
     G.health = 100.0f;
     G.suit = 100.0f;
     G.dead_time = 0.0f;
@@ -1656,6 +1696,25 @@ void game_command(const char *line) {
         qmenu_test_list(nm);
     } else if (sscanf(line, "qpick %d", &i) == 1) { // qpick N: the open list's Nth tile, as if X was pressed on it
         qmenu_test_pick(i);
+    } else if (strncmp(line, "qsearch", 7) == 0) { // qsearch TEXT: the open spawn menu's search results
+        char q[sizeof(G.search)];
+        const char *s = line + 7;
+        if (*s == ' ') s++;
+        snprintf(q, sizeof(q), "%s", s);
+        q[strcspn(q, "\r\n")] = 0;
+        G.search_wait = 0;
+        G.qmenu = 1;
+        qmenu_search_show(q);
+    } else if (strncmp(line, "qfav", 4) == 0) { // qfav: Triangle on the selected grid tile or tool
+        int pick = -1;
+        if (G.focus == 1) {
+            static int fav_items[MAX_SPAWNABLE];
+            int fn = grid_items(fav_items);
+            if (fn > 0) pick = fav_items[G.grid_sel < fn ? G.grid_sel : 0];
+        } else if (G.focus == 2 && G.tool_row < TOOL_COUNT) {
+            pick = GRID_TOOL + tool_at_row(G.tool_row);
+        }
+        if (pick >= 0) fav_toggle(pick);
     } else if (strncmp(line, "wsel", 4) == 0) { // the weapon selector up for 5 seconds: what you carry
         G.wsel_time = 5.0f;
     } else if (strncmp(line, "thirdperson", 11) == 0) {
@@ -2412,7 +2471,27 @@ static void give_weapon(int w) {
 }
 
 static void spawn_from_menu(int model) {
+    if (model >= GRID_STARTER) { // a starter build from the Starter Builds list (or Recent)
+        if (starter_place(model - GRID_STARTER)) recent_add(model);
+        return;
+    }
     recent_add(model);
+    if (model >= GRID_TOOL) { // a tool picked from Search, Favourites or Recent
+        Tool t = (Tool)(model - GRID_TOOL);
+        G.tool = t;
+        G.stage = 0;
+        for (int r = 0; r < TOOL_COUNT; r++) {
+            if (tool_at_row(r) == t) {
+                G.tool_row = r;
+                break;
+            }
+        }
+        if (G.weapon != WEAPON_TOOLGUN) G.switch_time = 0.25f;
+        G.weapon = WEAPON_TOOLGUN;
+        G.wsel_time = 1.5f;
+        physgun_release(1);
+        return;
+    }
     if (model >= GRID_WEAPON) {
         if (!g_gm.on) give_weapon(model - GRID_WEAPON); // (from Recent, in a gamemode's game: its weapons only)
         return;
@@ -2493,6 +2572,7 @@ static void physgun_ragdoll(const InputState *in, float dt) {
         npc_ragdoll_freeze(G.held_rag, 1);
         if (is_client()) send_cmd(CMD_RAG_FREEZE, G.held_rag, 1, 0, NULL, 0);
         physgun_release(1);
+        g_l_throw = 1;
         play(G.snd.freeze, 0.7f);
         toast("Frozen");
         return;
@@ -2545,28 +2625,31 @@ static void physgun_update(const InputState *in, float dt) {
         physgun_release(0);
         return;
     }
-    // L: a tap freezes the prop in place (GMod's right click); holding it launches the prop away
+    // L is the throw button for anything you hold: a tap throws the prop away; holding L freezes it
+    // in place (GMod's right click)
     if (in->pressed & PSP_CTRL_LTRIGGER) g_phys_lhold = 0.0001f;
     if (g_phys_lhold > 0.0f) {
         if (in->held & PSP_CTRL_LTRIGGER) {
             g_phys_lhold += dt;
-            if (g_phys_lhold >= PHYSGUN_LAUNCH_HOLD) {
-                int i = G.held;
+            if (g_phys_lhold >= PHYSGUN_FREEZE_HOLD) {
+                if (is_client()) send_cmd(CMD_FREEZE, G.held, 0, 0, NULL, 0);
+                b->frozen = 1;
+                b->held = 0;
+                b->vel = v3(0, 0, 0);
+                b->angvel = v3(0, 0, 0);
                 physgun_release(1);
-                launch_body(i, PHYSGUN_LAUNCH_SPEED);
-                play(G.snd.punt, 0.8f);
-                G.kick = 4.0f;
+                g_l_throw = 1;
+                play(G.snd.freeze, 0.7f);
+                toast("Frozen");
                 return;
             }
-        } else { // let go before the hold time: freeze
-            if (is_client()) send_cmd(CMD_FREEZE, G.held, 0, 0, NULL, 0);
-            b->frozen = 1;
-            b->held = 0;
-            b->vel = v3(0, 0, 0);
-            b->angvel = v3(0, 0, 0);
+        } else { // let go before the hold time: throw
+            int i = G.held;
             physgun_release(1);
-            play(G.snd.freeze, 0.7f);
-            toast("Frozen");
+            g_l_throw = 1;
+            launch_body(i, PHYSGUN_LAUNCH_SPEED);
+            play(G.snd.punt, 0.8f);
+            G.kick = 4.0f;
             return;
         }
     }
@@ -2644,7 +2727,7 @@ static void carry_in_front(float gap, float dt) {
 
 // --- Use key (GMod's E) ---------------------------------------------------------------------------
 // Tap it on a door or button to use it. Hold it on something light to carry it in front of you,
-// whatever weapon you have: let go to drop it, or press R to throw it.
+// whatever weapon you have: let go to drop it, or press L or R to throw it.
 
 #define USE_CARRY_MAX_MASS 35.0f
 #define USE_CARRY_RANGE 100.0f
@@ -2681,9 +2764,10 @@ static void use_carry_update(const InputState *in, float dt) {
         physgun_release(0);
         return;
     }
-    if (in->pressed & PSP_CTRL_RTRIGGER) {
+    if (in->pressed & (PSP_CTRL_RTRIGGER | PSP_CTRL_LTRIGGER)) { // R or L: throw what you carry
         int i = G.held;
         physgun_release(1);
+        if (in->pressed & PSP_CTRL_LTRIGGER) g_l_throw = 1;
         launch_body(i, HANDS_THROW_SPEED);
         play(G.snd.drop, 0.8f);
         return;
@@ -2699,7 +2783,7 @@ static void carry_update(const InputState *in, float dt) {
     unsigned int pick = gravgun ? PSP_CTRL_LTRIGGER : PSP_CTRL_RTRIGGER;
     unsigned int launch = gravgun ? PSP_CTRL_RTRIGGER : PSP_CTRL_LTRIGGER;
 #else
-    // L is jump on the PSP, so R picks up and drops, and L (jump is off while carrying) launches
+    // L is the throw button, so R picks up and drops, and L (jump is off while carrying) launches
     unsigned int pick = PSP_CTRL_RTRIGGER, launch = PSP_CTRL_LTRIGGER;
 #endif
     float max_mass = gravgun ? GRAVGUN_MAX_MASS : HANDS_MAX_MASS;
@@ -2714,6 +2798,7 @@ static void carry_update(const InputState *in, float dt) {
         if (in->pressed & launch) {
             int i = G.held;
             physgun_release(1);
+            if (launch & PSP_CTRL_LTRIGGER) g_l_throw = 1;
             launch_body(i, gravgun ? GRAVGUN_PUNT_SPEED : HANDS_THROW_SPEED);
             play(gravgun ? G.snd.punt : G.snd.drop, 0.8f);
             G.kick = gravgun ? 4.0f : 1.0f;
@@ -4501,6 +4586,18 @@ static void gun_update(const InputState *in, float dt) {
 #define GRID_ROWS 3
 #define NUM_TOOL_ROWS (TOOL_COUNT + 1) // every tool, then the colour swatches
 
+// Starter builds (the spawn menu's Starter Builds list): name, what X does with it, and the prop whose
+// spawn icon it shows. Each build is built to fit the real model sizes in the prop pack.
+typedef struct {
+    const char *name, *desc, *icon_model;
+} StarterInfo;
+static const StarterInfo k_starters[] = {
+    {"Crate Tower", "Six wood crates to knock down", "Wood Crate"},
+    {"Barrel Bowling", "Six barrels and a heavy ball", "Blue Barrel"},
+    {"Domino Run", "Eight boxes to push over", "Cardboard Box"},
+};
+#define STARTER_COUNT (int)(sizeof(k_starters) / sizeof(k_starters[0]))
+
 // Tools panel rows in display order (grouped), with the colour row last
 static Tool tool_at_row(int row) {
     int r = 0;
@@ -4605,6 +4702,9 @@ static int row_prop_cat(int row) {
 
 static const char *row_name(int row) {
     if (row == RECENT_CAT) return "Recent";
+    if (row == FAV_CAT) return "Favourites";
+    if (row == SEARCH_CAT) return "Search";
+    if (row == STARTER_CAT) return "Starter Builds";
     if (row == 0) return "All Props";
     if (row == npc_cat()) return "NPCs";
     if (row == rag_cat()) return "Ragdolls";
@@ -4624,14 +4724,17 @@ static const char *short_row_name(int row) {
     return n;
 }
 
-// The spawnlists panel's rows: Recent (once something's been spawned), All Props and the core lists, NPCs,
-// Ragdolls, then a header per game with the open game's lists under it. Entries are spawnlists
-// (row_name), RECENT_CAT, or ROW_HEADER(k) for the k-th game group.
+// The spawnlists panel's rows: Recent (once something's been spawned), Favourites, Search, Starter Builds,
+// All Props and the core lists, NPCs, Ragdolls, Weapons, then a header per game with the open game's
+// lists under it. Entries are spawnlists (row_name), a special *_CAT, or ROW_HEADER(k) for a game group.
 #define MAX_PANEL_ROWS (MAX_XCATS + 64)
 static int panel_rows(int *out) {
     group_extras();
     int n = 0;
     if (G.recent_n) out[n++] = RECENT_CAT;
+    out[n++] = FAV_CAT;
+    out[n++] = SEARCH_CAT;
+    out[n++] = STARTER_CAT;
     for (int c = 0; c < extra_row0(); c++) out[n++] = c;
     int nx = propx_num_categories();
     if (nx > MAX_XCATS) nx = MAX_XCATS;
@@ -4672,7 +4775,7 @@ static void qmenu_test_list(const char *name) {
     static int rows[MAX_PANEL_ROWS];
     int nr = panel_rows(rows);
     for (int k = 0; k < nr; k++) {
-        if (rows[k] >= 0 && strcmp(row_name(rows[k]), name) == 0) {
+        if (rows[k] > ROW_HEADER(0) && strcmp(row_name(rows[k]), name) == 0) {
             G.qmenu = 1;
             G.focus = 1;
             G.qrow = k;
@@ -4702,6 +4805,198 @@ static void recent_add(int item) {
     G.recent[0] = item;
 }
 
+// --- Spawn menu search and favourites ------------------------------------------------------------
+
+static const char *model_cat_name(int model);
+static int model_by_name(const char *name, const char *cat);
+
+// Case-insensitive: does hay contain needle?
+static int text_has(const char *hay, const char *needle) {
+    size_t len = strlen(needle);
+    if (len == 0) return 0;
+    for (; *hay; hay++) {
+        if (strncasecmp(hay, needle, len) == 0) return 1;
+    }
+    return 0;
+}
+
+// The name shown for a grid item (prop, NPC, ragdoll, weapon, tool or starter build)
+static const char *grid_item_name(int item) {
+    if (item >= GRID_STARTER) {
+        int i = item - GRID_STARTER;
+        return i >= 0 && i < STARTER_COUNT ? k_starters[i].name : "?";
+    }
+    if (item >= GRID_TOOL) {
+        int t = item - GRID_TOOL;
+        return t >= 0 && t < TOOL_COUNT ? k_tool_names[t] : "?";
+    }
+    if (item >= GRID_WEAPON) {
+        int w = item - GRID_WEAPON;
+        return w >= 0 && w < WEAPON_COUNT ? k_weapon_names[w] : "?";
+    }
+    if (item >= GRID_RAG) return npc_type_name(item - GRID_RAG);
+    if (item >= GRID_NPC) return npc_type_name(item - GRID_NPC);
+    return model_name(item);
+}
+
+// Is model a prop the spawn menu lists? (not a hidden or missing model)
+static int spawnable_has(int model) {
+    for (int k = 0; k < G.num_spawnable; k++) {
+        if (G.spawnable[k] == model) return 1;
+    }
+    return 0;
+}
+
+// Favourites kept in data/favourites.cfg. One per line, e.g. "prop Junk|Wood Crate",
+// "npc citizen", "rag citizen", "weapon 5" or "tool 3".
+static void fav_save(void) {
+    FILE *f = fopen("data/favourites.cfg", "w");
+    if (!f) return; // no memory stick write: the list still works until the game quits
+    for (int k = 0; k < g_fav_n; k++) {
+        int item = g_fav[k];
+        if (item >= GRID_TOOL) fprintf(f, "tool %d\n", item - GRID_TOOL);
+        else if (item >= GRID_WEAPON) fprintf(f, "weapon %d\n", item - GRID_WEAPON);
+        else if (item >= GRID_RAG) fprintf(f, "rag %s\n", npc_type_name(item - GRID_RAG));
+        else if (item >= GRID_NPC) fprintf(f, "npc %s\n", npc_type_name(item - GRID_NPC));
+        else {
+            const char *cat = model_cat_name(item);
+            if (cat && cat[0]) fprintf(f, "prop %s|%s\n", cat, model_name(item));
+        }
+    }
+    fclose(f);
+}
+
+static int fav_index(int item) {
+    for (int k = 0; k < g_fav_n; k++) {
+        if (g_fav[k] == item) return k;
+    }
+    return -1;
+}
+
+static int fav_add_loaded(int item) {
+    if (item < 0 || item >= GRID_STARTER || g_fav_n >= FAV_MAX || fav_index(item) >= 0) return 0;
+    g_fav[g_fav_n++] = item;
+    return 1;
+}
+
+// Reads data/favourites.cfg once per map; items missing from the installed packs are skipped
+static void fav_ensure(void) {
+    if (g_fav_loaded) return;
+    g_fav_loaded = 1;
+    g_fav_n = 0;
+    FILE *f = fopen("data/favourites.cfg", "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f) && g_fav_n < FAV_MAX) {
+        char *nl = strpbrk(line, "\r\n");
+        if (nl) *nl = 0;
+        if (strncmp(line, "prop ", 5) == 0) {
+            char *bar = strchr(line + 5, '|');
+            if (bar) {
+                *bar = 0;
+                int model = model_by_name(bar + 1, line + 5);
+                if (model >= 0 && spawnable_has(model)) fav_add_loaded(model);
+            }
+        } else if (strncmp(line, "npc ", 4) == 0) {
+            int t = npc_type_find(line + 4);
+            if (t >= 0 && !npc_type_workshop(t) && !npc_type_ragdoll_only(t)) fav_add_loaded(GRID_NPC + t);
+        } else if (strncmp(line, "rag ", 4) == 0) {
+            int t = npc_type_find(line + 4);
+            if (t >= 0 && npc_ragdolls_available() && (!npc_type_workshop(t) || workshop_char_on(t))) {
+                fav_add_loaded(GRID_RAG + t);
+            }
+        } else if (strncmp(line, "weapon ", 7) == 0) {
+            int w = atoi(line + 7);
+            if (w >= 0 && w < WEAPON_COUNT && wep_cat() >= 0) fav_add_loaded(GRID_WEAPON + w);
+        } else if (strncmp(line, "tool ", 5) == 0) {
+            int t = atoi(line + 5);
+            if (t >= 0 && t < TOOL_COUNT) fav_add_loaded(GRID_TOOL + t);
+        }
+    }
+    fclose(f);
+}
+
+static int fav_has(int item) {
+    fav_ensure();
+    return fav_index(item) >= 0;
+}
+
+// Triangle in the grid or the tools panel: add or remove a favourite, and save the list
+static void fav_toggle(int item) {
+    if (item < 0 || item >= GRID_STARTER) return; // starter builds are not favourites
+    fav_ensure();
+    int found = fav_index(item);
+    if (found >= 0) {
+        memmove(&g_fav[found], &g_fav[found + 1], sizeof(int) * (size_t)(g_fav_n - found - 1));
+        g_fav_n--;
+        toast("Removed from favourites");
+    } else if (g_fav_n < FAV_MAX) {
+        g_fav[g_fav_n++] = item;
+        toast("Added to favourites");
+    } else {
+        notify("Favourites full: remove one first", NOTE_ERROR);
+        return;
+    }
+    fav_save();
+    play(G.snd.menu_select, 0.5f);
+}
+
+// Name search across props, weapons, NPCs, ragdolls and tools, in that order
+static int search_items(int *out) {
+    int n = 0;
+    char q[sizeof(G.search)];
+    snprintf(q, sizeof(q), "%s", G.search);
+    if (!q[0]) return 0; // nothing typed yet
+    for (char *s = q; *s; s++) *s = (char)tolower((unsigned char)*s);
+    for (int k = 0; k < G.num_spawnable && n < MAX_SPAWNABLE; k++) {
+        if (text_has(model_name(G.spawnable[k]), q)) out[n++] = G.spawnable[k];
+    }
+    if (wep_cat() >= 0) {
+        for (int w = 0; w < WEAPON_COUNT && n < MAX_SPAWNABLE; w++) {
+            if (text_has(k_weapon_names[w], q)) out[n++] = GRID_WEAPON + w;
+        }
+    }
+    if (G.npcs_loaded) {
+        int total = npc_type_count();
+        for (int t = 0; t < total && n < MAX_SPAWNABLE; t++) {
+            if (npc_type_workshop(t) || npc_type_ragdoll_only(t)) continue;
+            if (text_has(npc_type_name(t), q)) out[n++] = GRID_NPC + t;
+        }
+        if (npc_ragdolls_available()) {
+            for (int t = 0; t < total && n < MAX_SPAWNABLE; t++) {
+                if (npc_type_workshop(t) && !workshop_char_on(t)) continue;
+                if (text_has(npc_type_name(t), q)) out[n++] = GRID_RAG + t;
+            }
+        }
+    }
+    for (int t = 0; t < TOOL_COUNT && n < MAX_SPAWNABLE; t++) {
+        if (text_has(k_tool_names[t], q)) out[n++] = GRID_TOOL + t;
+    }
+    return n;
+}
+
+// Shows the search results for query in the grid
+static void qmenu_search_show(const char *query) {
+    snprintf(G.search, sizeof(G.search), "%s", query);
+    G.cat = SEARCH_CAT;
+    int rows[MAX_PANEL_ROWS], nr = panel_rows(rows);
+    for (int k = 0; k < nr; k++) {
+        if (rows[k] == SEARCH_CAT) G.qrow = k;
+    }
+    G.focus = 1;
+    G.grid_sel = 0;
+    G.grid_scroll = 0;
+}
+
+// X on the Search row: open the on-screen keyboard (PSP)
+static void qmenu_search_open(void) {
+#ifndef PS2
+    if (!osk_active() && osk_start("Search by name", G.search, sizeof(G.search) - 1) == 0) G.search_wait = 1;
+#else
+    toast("Search needs the PSP keyboard");
+#endif
+}
+
 // Props you can drive or sit in (a badge on their icon)
 static int drivable_model(int model) {
     if (model < 0 || model >= G.props.num_models) return VEH_NONE;
@@ -4712,11 +5007,21 @@ static int drivable_model(int model) {
     return vehicle_kind(&probe);
 }
 
-// Grid entries are prop model numbers, GRID_NPC + NPC type, or GRID_RAG + NPC type
+// Grid entries are prop model numbers, or GRID_* plus an NPC, ragdoll, weapon, tool or starter build
 static int grid_items(int *out) {
     int n = 0;
     if (G.cat == RECENT_CAT) {
-        for (int k = 0; k < G.recent_n; k++) out[n++] = G.recent[k];
+        for (int k = 0; k < G.recent_n && n < MAX_SPAWNABLE; k++) out[n++] = G.recent[k];
+        return n;
+    }
+    if (G.cat == FAV_CAT) {
+        fav_ensure();
+        for (int k = 0; k < g_fav_n && n < MAX_SPAWNABLE; k++) out[n++] = g_fav[k];
+        return n;
+    }
+    if (G.cat == SEARCH_CAT) return search_items(out);
+    if (G.cat == STARTER_CAT) {
+        for (int k = 0; k < STARTER_COUNT && n < MAX_SPAWNABLE; k++) out[n++] = GRID_STARTER + k;
         return n;
     }
 
@@ -4745,6 +5050,7 @@ static int grid_items(int *out) {
 
 static void qmenu_close(void) {
     G.qmenu = 0;
+    G.search_wait = 0;
 }
 
 static void open_pause(void) {
@@ -4756,6 +5062,23 @@ static void open_pause(void) {
 }
 
 static void qmenu_update(const InputState *in) {
+#ifndef PS2
+    if (G.search_wait) { // the search keyboard was open: take the typed text when it closes
+        if (osk_active()) return;
+        G.search_wait = 0;
+        char typed[sizeof(G.search)];
+        if (osk_result(typed, sizeof(typed))) {
+            char *s = typed;
+            while (*s == ' ') s++;
+            int len = (int)strlen(s);
+            while (len > 0 && s[len - 1] == ' ') s[--len] = 0;
+            qmenu_search_show(s);
+            play(G.snd.menu_select, 0.5f);
+        }
+        return;
+    }
+    if (osk_active()) return; // the keyboard is on top: the menu ignores buttons under it
+#endif
     if (in->pressed & (PSP_CTRL_SELECT | PSP_CTRL_CIRCLE)) {
         // Letting go of that Select mustn't open it straight back up (nor hold on into noclip)
         if (in->pressed & PSP_CTRL_SELECT) G.select_fired = 1;
@@ -4810,11 +5133,23 @@ static void qmenu_update(const InputState *in) {
                 for (int k = 0; k < nr; k++) {
                     if (rows[k] <= ROW_HEADER(0) && g_game_order[-100 - rows[k]] == g) G.qrow = k;
                 }
+            } else if (r == SEARCH_CAT) {
+                if (in->pressed & PSP_CTRL_CROSS) { // X on Search opens the keyboard
+                    qmenu_search_open();
+                    return;
+                }
+                if (in->pressed & PSP_CTRL_RIGHT) G.focus = 1;
             } else if (in->pressed & (PSP_CTRL_RIGHT | PSP_CTRL_CROSS)) {
                 G.focus = 1;
             }
         }
     } else if (G.focus == 1) {
+        if ((in->pressed & PSP_CTRL_TRIANGLE) && G.grid_sel < n) { // favourite the tile
+            fav_toggle(items[G.grid_sel]);
+            n = grid_items(items); // the Favourites list loses the tile
+        }
+        if (n <= 0) G.grid_sel = 0;
+        else if (G.grid_sel >= n) G.grid_sel = n - 1;
         int col = G.grid_sel % GRID_COLS;
         if (in->pressed & PSP_CTRL_LEFT) {
             if (col == 0) {
@@ -4836,12 +5171,12 @@ static void qmenu_update(const InputState *in) {
         if (row >= G.grid_scroll + GRID_ROWS) G.grid_scroll = row - GRID_ROWS + 1;
         if ((in->pressed & PSP_CTRL_CROSS) && n > 0) {
             play(G.snd.menu_select, 0.6f);
-            spawn_from_menu(items[G.grid_sel < n ? G.grid_sel : 0]);
+            spawn_from_menu(items[G.grid_sel]);
             qmenu_close();
             return;
         }
         if ((in->pressed & PSP_CTRL_SQUARE) && n > 0) {
-            int pick = items[G.grid_sel < n ? G.grid_sel : 0];
+            int pick = items[G.grid_sel];
             PpakModel tmp;
             if (pick >= 0 && pick < GRID_NPC && model_info(pick, &tmp)) {
                 play(G.snd.menu_select, 0.6f);
@@ -4869,6 +5204,9 @@ static void qmenu_update(const InputState *in) {
             if (in->pressed & PSP_CTRL_LEFT) G.colour_sel = (G.colour_sel + PALETTE_SIZE - 1) % PALETTE_SIZE;
         } else if (in->pressed & PSP_CTRL_LEFT) {
             G.focus = 1;
+        }
+        if ((in->pressed & PSP_CTRL_TRIANGLE) && G.tool_row < TOOL_COUNT) {
+            fav_toggle(GRID_TOOL + tool_at_row(G.tool_row));
         }
         if ((in->pressed & PSP_CTRL_CROSS)) {
             Tool t = G.tool_row == TOOL_COUNT ? TOOL_COLOUR : tool_at_row(G.tool_row);
@@ -5387,6 +5725,113 @@ static vec3 build_drop_point(const Build *bd) {
     vec3 above = v3_add(at, v3(0, 0, 48.0f));
     cm_trace_line(&G.map, above, v3_add(above, v3(0, 0, -2048.0f)), MASK_PLAYERSOLID, NULL, 0, &tr);
     return v3_add(tr.endpos, v3(0, 0, 2.0f));
+}
+
+// --- Starter builds (the spawn menu's Starter Builds list) ---------------------------------------
+
+// Half extents of a model in this pack; 0 if the pack doesn't have it
+static int starter_half(const char *name, const char *cat, vec3 *half) {
+    int model = model_by_name(name, cat);
+    if (model < 0) return 0;
+    PpakModel tmp;
+    const PpakModel *md = model_info(model, &tmp);
+    if (!md) return 0;
+    half->x = fmaxf((md->maxs[0] - md->mins[0]) * 0.5f, 1.0f);
+    half->y = fmaxf((md->maxs[1] - md->mins[1]) * 0.5f, 1.0f);
+    half->z = fmaxf((md->maxs[2] - md->mins[2]) * 0.5f, 1.0f);
+    return 1;
+}
+
+// Adds one prop at pos (in the build's frame); 0 if this pack doesn't have it
+static int starter_add(Build *bd, const char *name, const char *cat, vec3 pos, float mass) {
+    if (bd->num_props >= BUILD_MAX_PROPS) return 0;
+    int model = model_by_name(name, cat);
+    if (model < 0) return 0;
+    PpakModel tmp;
+    const PpakModel *md = model_info(model, &tmp);
+    if (!md) return 0;
+    BuildProp *p = &bd->props[bd->num_props++];
+    memset(p, 0, sizeof(*p));
+    snprintf(p->name, sizeof(p->name), "%s", name);
+    snprintf(p->cat, sizeof(p->cat), "%s", cat);
+    p->pos = pos;
+    p->rot = q_identity();
+    p->tint = 0xFFFFFFFF;
+    p->mass = mass > 0.0f ? mass : md->mass;
+    p->flags = 0;
+    return 1;
+}
+
+// Fills bd with starter build i, sized to the models in this pack; returns its prop count (0: missing)
+static int starter_build(int i, Build *bd) {
+    memset(bd, 0, sizeof(*bd));
+    snprintf(bd->map, sizeof(bd->map), "%s", G.map_name);
+    vec3 h;
+    if (i == 0) {
+        // Crate Tower: six wood crates, three on the bottom row, then two, then one
+        const char *name = "Wood Crate", *cat = "Junk";
+        if (!starter_half(name, cat, &h)) return 0;
+        float gap = 0.5f, sx = 2.0f * h.x + gap, sz = 2.0f * h.z + gap;
+        float z = h.z;
+        starter_add(bd, name, cat, v3(-sx, 0, z), 0);
+        starter_add(bd, name, cat, v3(0, 0, z), 0);
+        starter_add(bd, name, cat, v3(sx, 0, z), 0);
+        z += sz;
+        starter_add(bd, name, cat, v3(-sx * 0.5f, 0, z), 0);
+        starter_add(bd, name, cat, v3(sx * 0.5f, 0, z), 0);
+        z += sz;
+        starter_add(bd, name, cat, v3(0, 0, z), 0);
+    } else if (i == 1) {
+        // Barrel Bowling: six blue barrels in a triangle and a heavy ball behind them
+        const char *bn = "Blue Barrel", *bc = "Junk", *ball = "Big Ball", *ballc = "Shapes";
+        vec3 bh;
+        if (!starter_half(bn, bc, &h) || !starter_half(ball, ballc, &bh)) return 0;
+        float r = (h.x + h.y) * 0.5f, sp = 2.0f * r + 2.0f, dx = sp * 0.87f;
+        for (int row = 0; row < 3; row++) {
+            int cnt = row + 1;
+            float x = (float)(row - 1) * dx; // -dx, 0, +dx
+            for (int k = 0; k < cnt; k++) {
+                float y = ((float)k - (float)(cnt - 1) * 0.5f) * sp;
+                starter_add(bd, bn, bc, v3(x, y, h.z), 0);
+            }
+        }
+        float br = (bh.x + bh.y + bh.z) / 3.0f;
+        starter_add(bd, ball, ballc, v3(-dx - r - br - 24.0f, 0, br), 40.0f);
+    } else {
+        // Domino Run: eight cardboard boxes in a row
+        const char *name = "Cardboard Box", *cat = "Junk";
+        if (!starter_half(name, cat, &h)) return 0;
+        int count = 8;
+        float step = 2.0f * h.x + fmaxf(h.x * 0.5f, 4.0f);
+        float x0 = -(float)(count - 1) * step * 0.5f;
+        for (int k = 0; k < count; k++) {
+            starter_add(bd, name, cat, v3(x0 + (float)k * step, 0, h.z), 0);
+        }
+    }
+    return bd->num_props;
+}
+
+static int starter_place(int i) {
+    if (i < 0 || i >= STARTER_COUNT) return 0;
+    if (is_client()) {
+        notify("Starter builds: single player or host only", NOTE_ERROR);
+        return 0;
+    }
+    static Build bd;
+    if (starter_build(i, &bd) == 0) {
+        notify("Starter props missing from this prop pack", NOTE_ERROR);
+        return 0;
+    }
+    char msg[64];
+    int made = build_place(&bd, build_drop_point(&bd), G.yaw, msg, sizeof(msg));
+    if (made == bd.num_props) {
+        snprintf(msg, sizeof(msg), "Placed %s (%d props)", k_starters[i].name, made);
+        notify(msg, NOTE_HINT);
+        play(G.snd.spawn, 0.6f);
+        return 1;
+    }
+    notify(msg[0] ? msg : "Couldn't place the starter build", NOTE_ERROR);
+    return 0;
 }
 
 static void save_build(const char *name) {
@@ -8477,7 +8922,20 @@ GameResult game_update(const InputState *in, float dt) {
         in = &test_in;
     }
     g_buttons = in->held;
-    g_scoped = 0; // a scoped gun's scope: set again below while L is held up
+    g_scoped = 0; // a scoped gun's scope: set again below while its scope is on
+    if (G.paused || G.qmenu || G.dead_time > 0.0f) { // a menu or death lowers the scope
+        if (g_down_tap >= 0.0f) G.player.ducked = !G.player.ducked; // a waiting single tap still crouches
+        g_scope_on = 0;
+        g_down_tap = -1.0f;
+    }
+#ifndef PS2
+    // The menu closed while its search keyboard was open: keep the keyboard usable, then drop the result
+    if (G.search_wait && !G.qmenu && !osk_active()) {
+        char typed[sizeof(G.search)];
+        osk_result(typed, sizeof(typed));
+        G.search_wait = 0;
+    }
+#endif
     later_update(dt);
     gm_local_update(dt); // what the gamemode decided: a respawn, weapons, a disguise...
     items_update(dt);
@@ -8545,6 +9003,9 @@ GameResult game_update(const InputState *in, float dt) {
         // so nothing else gets them this frame (a tap of Down still crouches: g_qc.tap)
         InputState qc_in;
         if (quick_chat_update(in, dt)) {
+            if (g_down_tap >= 0.0f) G.player.ducked = !G.player.ducked; // a waiting single tap still crouches
+            g_scope_on = 0; // the quick chat wheel lowers the scope
+            g_down_tap = -1.0f;
             const unsigned int mine = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_UP | PSP_CTRL_DOWN |
                                       PSP_CTRL_LEFT | PSP_CTRL_RIGHT | PSP_CTRL_CROSS;
             qc_in = *in;
@@ -8605,8 +9066,39 @@ GameResult game_update(const InputState *in, float dt) {
         }
 #endif
         int rotating = physgun_rotating(in); // X and the stick turn the held prop instead
-        g_scoped = k_scope_fov[G.weapon] > 0.0f && G.switch_time <= 0.0f && G.use_carry == 0 && !G.player.noclip &&
-                   G.veh < 0 && (in->held & PSP_CTRL_LTRIGGER); // scoped guns: hold L
+        if (!(in->held & PSP_CTRL_LTRIGGER)) g_l_throw = 0; // that L hold is over: L jumps again
+        // Scoped guns: two quick taps of D-pad Down turn the scope on and off, so you can walk with the nub
+        // and look with the face buttons while scoped. The first tap waits in g_down_tap: a second quick tap
+        // toggles the scope and leaves crouch and view height alone; with no second tap, the single tap
+        // toggles crouch when the wait is over. D-pad Up keeps Undo (tap) and voice chat (hold) on their own.
+        int scope_gun = k_scope_fov[G.weapon] > 0.0f && G.switch_time <= 0.0f && G.use_carry == 0 && !G.player.noclip &&
+                        G.veh < 0 && G.held < 0 && G.held_rag < 0;
+        if (!scope_gun) {
+            if (g_down_tap >= 0.0f) G.player.ducked = !G.player.ducked; // the waiting single tap still crouches
+            g_scope_on = 0;
+            g_down_tap = -1.0f;
+        } else {
+            if (g_down_tap >= 0.0f) {
+                g_down_tap += dt;
+                if (g_down_tap > SCOPE_TAP_TIME) { // no second tap came: it was a single tap, so crouch now
+                    G.player.ducked = !G.player.ducked;
+                    g_down_tap = -1.0f;
+                }
+            }
+            if (g_qc.tap) { // a quick D-pad Down tap: wait for a possible second tap before crouching
+                if (g_down_tap >= 0.0f) {
+                    g_scope_on = !g_scope_on;
+                    g_down_tap = -1.0f;
+                } else {
+                    g_down_tap = 0.0f;
+                }
+            }
+        }
+        g_scoped = scope_gun && g_scope_on;
+        if (g_scoped != g_scoped_snd) { // a soft click when the scope comes up and goes down
+            g_scoped_snd = g_scoped;
+            play(G.snd.menu_move, 0.3f);
+        }
         float look_scale = g_scoped ? SCOPE_LOOK : 1.0f;
 #ifdef PS2
         // DualShock 2: look with the right stick (squared for fine aim near the centre)
@@ -8634,20 +9126,21 @@ GameResult game_update(const InputState *in, float dt) {
             cmd.pitch = G.pitch;
             int holding = G.held >= 0 || G.held_rag >= 0;
     #ifdef PS2
-            // X jumps on the DualShock (and L1, except with the gravity gun, the Camera tool or a scope,
-            // where L1 is theirs)
+            // X jumps on the DualShock (and L1, except with the gravity gun or the Camera tool, where L1 is theirs)
             unsigned int jump_btn = PSP_CTRL_CROSS;
-            if (G.weapon != WEAPON_GRAVGUN && !camera_tool_out() && !g_scoped) jump_btn |= PSP_CTRL_LTRIGGER;
+            if (G.weapon != WEAPON_GRAVGUN && !camera_tool_out() && !g_l_throw) jump_btn |= PSP_CTRL_LTRIGGER;
             cmd.jump = !holding && (in->held & jump_btn);
     #else
-            // The Camera tool's and a scope's L are theirs (no jumping while scoped)
-            cmd.jump = !holding && !camera_tool_out() && !g_scoped && (in->held & PSP_CTRL_LTRIGGER);
+            // L jumps; it only loses to the Camera tool and to a throw (holding a prop, or the rest of the
+            // L press that just threw it)
+            cmd.jump = !holding && !camera_tool_out() && !g_l_throw && (in->held & PSP_CTRL_LTRIGGER);
     #endif
             if (!camera_tool_out() || !is_camera(G.cam_view)) G.cam_view = -1; // putting the tool away ends the camera view
             if (G.player.noclip) {
                 cmd.duck = (in->held & PSP_CTRL_DOWN) && !holding;
-            } else if (g_qc.tap && !holding) {
-                // Crouch is a toggle (the thumb can't hold it and steer), on a tap: holding opens quick chat
+            } else if (g_qc.tap && !holding && !scope_gun) {
+                // Crouch is a toggle (the thumb can't hold it and steer), on a tap: holding opens quick chat.
+                // With a scoped gun ready, the scope block above holds the tap back for a possible double tap.
                 G.player.ducked = !G.player.ducked;
             }
             if (!G.player.noclip) cmd.duck = G.player.ducked;
@@ -10905,7 +11398,7 @@ static void draw_qmenu(int props) {
     ui_rrect(fx + 6, fy + 4, 76, 20, 3, C_TAB);
     ui_text(FONT_BOLD, fx + 44, fy + 8, C_TEXT, ALIGN_CENTER, "Spawnlists");
 
-    // Spawnlists: Recent, your lists, NPCs, Ragdolls, then one header per game (opened one at a time)
+    // Spawnlists: Recent, Favourites, Search, Starter Builds, your lists, NPCs, Ragdolls, then games
     float cx = fx + 6, cy = fy + 28, cw = 96, ch = fh - 34;
     ui_rect(cx, cy, cw, ch, C_PANEL);
     if (G.focus == 0) ui_outline(cx, cy, cw, ch, C_BLUE);
@@ -10937,11 +11430,23 @@ static void draw_qmenu(int props) {
         } else {
             int sub = r >= extra_row0(); // inside an open game: indented
             float ix = cx + 6 + (sub ? 8 : 0);
-            // A little folder glyph like GMod's spawnlist tree (Recent's is orange)
-            unsigned int fc = cursor && G.focus == 0 ? 0xFFFFFFFF : r == RECENT_CAT ? 0xFF3A9AF0 : 0xFF5AB4E8;
+            // A little folder glyph like GMod's spawnlist tree; the special folders have their own colours
+            unsigned int fc = cursor && G.focus == 0 ? 0xFFFFFFFF
+                              : r == FAV_CAT       ? 0xFF30D8F0 // yellow
+                              : r == SEARCH_CAT    ? 0xFFF0B040 // cyan
+                              : r == STARTER_CAT   ? 0xFF40C040 // green
+                              : r == RECENT_CAT    ? 0xFF3A9AF0 // orange
+                                                   : 0xFF5AB4E8;
             ui_rect(ix, ry + 4, 9, 7, fc);
             ui_rect(ix, ry + 2, 4, 3, fc);
-            ui_text_clip(FONT_SMALL, ix + 13, ry + 1, cw - (ix - cx) - 17, tc, short_row_name(r));
+            char slabel[40];
+            const char *label = short_row_name(r);
+            if (r == SEARCH_CAT) { // show what was searched for
+                if (G.search[0]) snprintf(slabel, sizeof(slabel), "Search: %s", G.search);
+                else snprintf(slabel, sizeof(slabel), "Search...");
+                label = slabel;
+            }
+            ui_text_clip(FONT_SMALL, ix + 13, ry + 1, cw - (ix - cx) - 17, tc, label);
         }
     }
     if (nr > visible) {
@@ -10965,14 +11470,20 @@ static void draw_qmenu(int props) {
         int sel = k == G.grid_sel;
         ui_rrect(tx - 1, ty - 1, tile + 2, tile + 2, 3, sel ? (G.focus == 1 ? C_BLUE : C_BLUE_DIM) : 0xFFC8C8C8);
         ui_rect(tx + 1, ty + 1, tile - 2, tile - 2, 0xFFFFFFFF);
-        int wep = items[k] >= GRID_WEAPON ? items[k] - GRID_WEAPON : -1;
-        const char *iname = wep >= 0               ? k_weapon_names[wep]
-                            : items[k] >= GRID_RAG ? npc_type_name(items[k] - GRID_RAG)
-                            : items[k] >= GRID_NPC ? npc_type_name(items[k] - GRID_NPC)
-                                                   : model_name(items[k]);
+        int wep = items[k] >= GRID_WEAPON && items[k] < GRID_TOOL ? items[k] - GRID_WEAPON : -1;
+        int starter = items[k] >= GRID_STARTER ? items[k] - GRID_STARTER : -1;
+        const char *iname = grid_item_name(items[k]);
         char key[64];
-        snprintf(key, sizeof(key), wep >= 0 ? "icon:weapon:%s" : "icon:%s", wep >= 0 ? k_weapon_ids[wep] : iname);
-        int img = ui_image_find(key);
+        if (starter >= 0 && starter < STARTER_COUNT) {
+            snprintf(key, sizeof(key), "icon:%s", k_starters[starter].icon_model);
+        } else if (wep >= 0 && wep < WEAPON_COUNT) {
+            snprintf(key, sizeof(key), "icon:weapon:%s", k_weapon_ids[wep]);
+        } else if (items[k] < GRID_TOOL) {
+            snprintf(key, sizeof(key), "icon:%s", iname);
+        } else {
+            key[0] = 0; // tools have text-only tiles
+        }
+        int img = key[0] ? ui_image_find(key) : -1;
         int extra = items[k] < GRID_NPC && items[k] >= G.props.num_models;
         if (img >= 0) {
             ui_image(img, tx + 1, ty + 1, tile - 2, tile - 2, 0xFFFFFFFF);
@@ -10987,6 +11498,11 @@ static void draw_qmenu(int props) {
             ui_rrect(bx + 3, by + 3, 6, 6, 3, 0xE0303030);
             ui_rect(bx + 5, by + 5, 2, 2, 0xFFFFFFFF);
         }
+        // A favourite: a small yellow star in the other top corner
+        if (fav_has(items[k])) {
+            ui_rrect(tx + 2, ty + 2, 13, 13, 3, 0xE0303030);
+            ui_text(FONT_BOLD, tx + 8.5f, ty + 2, 0xFF40D0FF, ALIGN_CENTER, "*");
+        }
     }
     int rows_n = (n + GRID_COLS - 1) / GRID_COLS;
     if (rows_n > GRID_ROWS) {
@@ -10997,28 +11513,52 @@ static void draw_qmenu(int props) {
     // Selected prop details
     float iy = gy + 170;
     ui_rect(gx, iy, gw, ch - 170, C_PANEL);
-    if (n > 0 && G.grid_sel < n && items[G.grid_sel] >= GRID_WEAPON) {
+    float dw = gw - 50; // detail lines stop short of the "n / total" counter on the right
+    if (n > 0 && G.grid_sel < n && items[G.grid_sel] >= GRID_STARTER) {
+        int s = items[G.grid_sel] - GRID_STARTER;
+        if (s < STARTER_COUNT) {
+            ui_text_clip(FONT_BOLD, gx + 6, iy + 5, gw - 12, C_TEXT, k_starters[s].name);
+            ui_text_clip(FONT_SMALL, gx + 6, iy + 22, dw, C_TEXT_DIM, k_starters[s].desc);
+        }
+    } else if (n > 0 && G.grid_sel < n && items[G.grid_sel] >= GRID_TOOL) {
+        int t = items[G.grid_sel] - GRID_TOOL;
+        if (t < TOOL_COUNT) {
+            char tl[48];
+            snprintf(tl, sizeof(tl), "Tool: %s", k_tool_names[t]);
+            ui_text_clip(FONT_BOLD, gx + 6, iy + 5, gw - 12, C_TEXT, tl);
+            ui_text_clip(FONT_SMALL, gx + 6, iy + 22, dw, C_TEXT_DIM, k_tool_desc[t]);
+        }
+    } else if (n > 0 && G.grid_sel < n && items[G.grid_sel] >= GRID_WEAPON) {
         int w = items[G.grid_sel] - GRID_WEAPON;
         ui_text(FONT_BOLD, gx + 6, iy + 5, C_TEXT, ALIGN_LEFT, k_weapon_names[w]);
         ui_text(FONT_SMALL, gx + 6, iy + 22, gm_carried() & (1u << w) ? C_TEXT_DIM : C_BLUE, ALIGN_LEFT,
                 gm_carried() & (1u << w) ? "You have it: X takes it out" : "X: pick it up");
     } else if (n > 0 && G.grid_sel < n && items[G.grid_sel] >= GRID_RAG) {
-        ui_text(FONT_BOLD, gx + 6, iy + 5, C_TEXT, ALIGN_LEFT, npc_type_name(items[G.grid_sel] - GRID_RAG));
+        ui_text_clip(FONT_BOLD, gx + 6, iy + 5, gw - 12, C_TEXT, npc_type_name(items[G.grid_sel] - GRID_RAG));
         ui_textf(FONT_SMALL, gx + 6, iy + 22, C_TEXT_DIM, ALIGN_LEFT, RAGDOLL_LOCAL_MSG);
     } else if (n > 0 && G.grid_sel < n && items[G.grid_sel] >= GRID_NPC) {
-        ui_text(FONT_BOLD, gx + 6, iy + 5, C_TEXT, ALIGN_LEFT, npc_type_name(items[G.grid_sel] - GRID_NPC));
+        ui_text_clip(FONT_BOLD, gx + 6, iy + 5, gw - 12, C_TEXT, npc_type_name(items[G.grid_sel] - GRID_NPC));
         ui_textf(FONT_SMALL, gx + 6, iy + 22, C_TEXT_DIM, ALIGN_LEFT, "NPCs %d/%d", npc_alive_count(), MAX_NPCS);
     } else if (n > 0 && G.grid_sel < n) {
         PpakModel tmp;
         const PpakModel *md = model_info(items[G.grid_sel], &tmp);
-        ui_text(FONT_BOLD, gx + 6, iy + 5, C_TEXT, ALIGN_LEFT, md->name);
-        int kind = drivable_model(items[G.grid_sel]);
-        if (kind != VEH_NONE) {
-            ui_text(FONT_SMALL, gx + 6, iy + 22, C_BLUE, ALIGN_LEFT, kind == VEH_SEAT ? "Seat: Use to sit in it" : "Drivable: Use to get in");
-        } else {
-            ui_textf(FONT_SMALL, gx + 6, iy + 22, C_TEXT_DIM, ALIGN_LEFT, "%.0f kg   %.0f x %.0f x %.0f", md->mass,
-                     md->maxs[0] - md->mins[0], md->maxs[1] - md->mins[1], md->maxs[2] - md->mins[2]);
+        if (md) {
+            ui_text_clip(FONT_BOLD, gx + 6, iy + 5, gw - 12, C_TEXT, md->name);
+            int kind = drivable_model(items[G.grid_sel]);
+            if (kind != VEH_NONE) {
+                ui_text(FONT_SMALL, gx + 6, iy + 22, C_BLUE, ALIGN_LEFT, kind == VEH_SEAT ? "Seat: Use to sit in it" : "Drivable: Use to get in");
+            } else {
+                ui_textf(FONT_SMALL, gx + 6, iy + 22, C_TEXT_DIM, ALIGN_LEFT, "%.0f kg   %.0f x %.0f x %.0f", md->mass,
+                         md->maxs[0] - md->mins[0], md->maxs[1] - md->mins[1], md->maxs[2] - md->mins[2]);
+            }
         }
+    } else if (G.cat == FAV_CAT) {
+        ui_text(FONT_BOLD, gx + 6, iy + 5, C_TEXT, ALIGN_LEFT, "Favourites");
+        ui_text_clip(FONT_SMALL, gx + 6, iy + 22, gw - 12, C_TEXT_DIM, "Triangle on a tile adds one");
+    } else if (G.cat == SEARCH_CAT) {
+        ui_text(FONT_BOLD, gx + 6, iy + 5, C_TEXT, ALIGN_LEFT, "Search");
+        ui_text_clip(FONT_SMALL, gx + 6, iy + 22, gw - 12, C_TEXT_DIM,
+                     G.search[0] ? "No matches. X on Search to change." : "X on Search to type a name");
     }
     if (n > 0) ui_textf(FONT_SMALL, gx + gw - 6, iy + 22, C_TEXT_DIM, ALIGN_RIGHT, "%d / %d", G.grid_sel + 1, n);
     ui_textf(FONT_SMALL, gx + gw - 6, iy + 5, props >= PLAYER_PROP_LIMIT ? 0xFF3030D0 : C_TEXT_DIM, ALIGN_RIGHT,
@@ -11064,6 +11604,7 @@ static void draw_qmenu(int props) {
                 if (sel) ui_rect(lx + 2, y - 1, lw - 4, 14, G.focus == 2 ? C_BLUE : C_BLUE_DIM);
                 ui_text(FONT_SMALL, lx + 14, y, sel ? 0xFFFFFFFF : C_TEXT, ALIGN_LEFT, k_tool_names[t]);
                 if (t == G.tool && G.weapon == WEAPON_TOOLGUN) ui_rect(lx + 6, y + 4, 4, 4, sel ? 0xFFFFFFFF : C_BLUE);
+                if (fav_has(GRID_TOOL + t)) ui_text(FONT_SMALL, lx + lw - 10, y, sel ? 0xFFFFFFFF : 0xFF40D0FF, ALIGN_RIGHT, "*");
             }
             y += 14;
         }
@@ -11098,7 +11639,7 @@ static void draw_qmenu(int props) {
     // Footer hints
     ui_rrect(6, 254, 468, 16, 3, 0xC0000000);
     ui_text(FONT_SMALL, 14, 256, 0xFFE0E0E0, ALIGN_LEFT,
-            "X Select    L/R Switch panel    O / SELECT Close    START Pause");
+            "X Select   Triangle Favourite   L/R Panel   O / SELECT Close   START Pause");
 }
 
 static void draw_notifications(void) {
@@ -11274,6 +11815,9 @@ static void draw_hud(float fps) {
             }
             x += bw + gap;
         }
+        if (k_scope_fov[G.weapon] > 0.0f) { // how to turn its scope on and off
+            ui_text_shadow(FONT_SMALL, 240, 118, (a << 24) | 0xFFE0E0E0, ALIGN_CENTER, "Double-tap Down: Scope");
+        }
     }
 
     // Ammo, bottom right, like the health box
@@ -11294,12 +11838,12 @@ static void draw_hud(float fps) {
     // Context hint while holding something with the physics gun: above the health and suit boxes
     float hint_y = g_settings.show_hud ? 214.0f : 250.0f;
     if (G.use_carry) {
-        ui_text_shadow(FONT_SMALL, 240, hint_y, 0xFFE0E0E0, ALIGN_CENTER, "Let go of Use to drop    R: Throw");
+        ui_text_shadow(FONT_SMALL, 240, hint_y, 0xFFE0E0E0, ALIGN_CENTER, "Let go of Use to drop    L or R: Throw");
     } else if (G.held_rag >= 0) {
         ui_text_shadow(FONT_SMALL, 240, hint_y, 0xFFE0E0E0, ALIGN_CENTER, "L: Freeze    Up/Down: Distance");
     } else if (G.held >= 0 && G.weapon == WEAPON_PHYSGUN) {
         ui_text_shadow(FONT_SMALL, 240, hint_y, 0xFFE0E0E0, ALIGN_CENTER,
-                       "L: Freeze   Up/Down: Distance   Left/Right: Rotate   X + pad: Turn");
+                       "L: Throw  Hold L: Freeze  Up/Down: Distance  Left/Right: Rotate  X+pad: Turn");
     }
 
     draw_notifications();
@@ -11505,6 +12049,9 @@ void game_render(float fps) {
     ui_end();
     gfx_end_frame();
     if (G.paused && G.pause_saves) saves_frame(); // the keyboard for a save's name
+#ifndef PS2
+    else if (G.search_wait) osk_frame(); // the spawn menu's search keyboard
+#endif
     gfx_present(1);
     if (g_shot_pending) {
         // That frame is on the screen now: save it, then back to the game

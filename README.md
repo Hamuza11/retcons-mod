@@ -119,27 +119,29 @@ The complete list is in [psp/CONTROLS.txt](psp/CONTROLS.txt).
 | Analog stick | Walk; swim in deep water |
 | Triangle, Cross, Square, Circle | Look |
 | R | Fire or use the current primary action |
-| L | Jump; fly upward in noclip. With a scoped gun out, hold L to look through its scope instead. |
+| L | Jump; fly upward in noclip. While you hold a prop, throw it. |
 | D-pad Left (tap) | Select next weapon |
 | D-pad Left (hold) | Reload |
 | D-pad Right (tap) | Use doors, buttons, and thrusters. With nothing to use in reach, select the previous weapon. |
 | D-pad Right (hold) | Turn on the flashlight; hold while pointing at a light prop to carry it |
 | D-pad Up | Undo the most recent spawn; hold for voice chat on a PSP |
 | D-pad Down (tap) | Toggle crouch; fly downward in noclip |
+| D-pad Down (double-tap) | Toggle the scope on a scoped gun without changing crouch; a single tap still toggles crouch |
 | D-pad Down (hold) | Open quick chat |
-| Select (tap) | Open the spawn menu: L/R change panel, X selects, O closes |
+| Select (tap) | Open the spawn menu: L/R change panel, X selects, Triangle marks a favourite, O closes |
 | Select (hold) | Toggle noclip |
 | Start | Pause menu |
 
-While holding a prop, jumping, crouching, undo, and weapon switching are unavailable. Use the D-pad to turn,
-push, or pull the prop. When you die, the view moves behind your own body on the ground until you respawn.
+While holding a prop, jumping, crouching, undo, and weapon switching are unavailable. L throws what you hold.
+Use the D-pad to turn, push, or pull the prop. When you die, the view moves behind your own body on the ground
+until you respawn.
 
 ## Weapons
 
 | Weapon | Behavior |
 |---|---|
 | Hands | R picks up or drops a light prop (up to 35 kg) close to you. L throws it. |
-| Physics Gun | Hold R to take hold of any prop or ragdoll limb at any distance. Tap L to freeze a prop in place; hold L to launch it. L freezes a held ragdoll. The D-pad rotates it and moves it closer or farther. Hold X and move the analog stick to rotate it on every axis; you stand still during this. X alone still looks down. |
+| Physics Gun | Hold R to take hold of any prop or ragdoll limb at any distance. Tap L to throw the prop; hold L to freeze it in place. L freezes a held ragdoll. The D-pad rotates it and moves it closer or farther. Hold X and move the analog stick to rotate it on every axis; you stand still during this. X alone still looks down. |
 | Gravity Gun | R pulls in and holds a prop weighing up to 250 kg from as far as 1000 units. R again drops it; L launches it. A heavier prop within 250 units gets punted instead. |
 | Tool Gun | R operates the tool selected in the spawn menu's Tools panel. |
 | Crowbar, Pistol, .357, SMG, Shotgun, AR2 | R shoots. Reload when empty, or enable Options > Unlimited ammo. The AR2 is automatic and does more damage than the SMG. |
@@ -148,10 +150,13 @@ push, or pull the prop. When you die, the view moves behind your own body on the
 | Grenade | R throws a bouncing grenade with a 2.5-second fuse. You carry 5. |
 | Bug Bait | Tap R to throw it and draw antlions to the landing point. Hold R to squeeze it and make antlions follow you. After its first use, antlions stay friendly for the rest of the map and attack the Combine, zombies, and mingebags; headcrabs and antlion guards are unaffected. |
 
-**Scopes:** The .357 Magnum, SMG, Shotgun, AR2, Crossbow, and RPG have a scope. Hold L while the gun is
-ready to look through a round scope that zooms in and slows your look for fine aim. The gun model and the
-normal crosshair hide while you look through it, and L does not jump with these guns out. The Crossbow zooms
-in the most. The Pistol has no scope.
+**Scopes:** The .357 Magnum, SMG, Shotgun, AR2, Crossbow, and RPG have a scope. Double-tap D-pad Down (two
+quick taps) while the gun is ready to turn the scope on or off. A double tap does not change your crouch or
+view height. A single tap still toggles crouch, but with a scoped gun ready it waits a moment first in case a
+second tap follows. The round scope zooms in and slows your look for fine aim, and you can walk and look while
+it is on. The gun model and the normal crosshair hide while you look through it, and a soft click plays when
+the scope opens or closes. L still jumps with these guns out, a quick tap of D-pad Up still undoes, and
+holding D-pad Up is still voice chat in multiplayer. The Crossbow zooms in the most. The Pistol has no scope.
 
 Rockets, grenades, and the Explosive tool hurt everyone nearby, including other players. Every weapon uses
 GMod's first-person model with the citizen's arms.
@@ -240,6 +245,15 @@ or lights also illuminate the world, in addition to your flashlight.
   Gordon Freeman, DoD:S soldiers, and Chell.
 - **Weapons:** all 14 weapons with GMod icons. X puts one in your hands and fills its ammo if you did not
   already have it.
+- **Search:** X on the Search row opens the on-screen keyboard. Type part of a name and confirm. The
+  results show matching props, weapons, NPCs, ragdolls, and tools in that order. X on a tool picks it and
+  takes out the Tool Gun. X on the Search row opens the keyboard again, with the old text ready to change.
+- **Favourites:** Triangle on any tile, or on a tool in the Tools panel, adds or removes it. Favourites show
+  in the Favourites list, with a yellow star on tiles and beside tool names. Up to 48 are kept in
+  `data/favourites.cfg` on the memory stick.
+- **Starter Builds:** Crate Tower, Barrel Bowling, and Domino Run. X places the whole build on the floor in
+  front of you. Starter builds use the standard props and fit their real sizes; a missing prop skips the
+  build. One Undo removes the whole build. Single player or host only. Starter builds are not favourites.
 
 ## NPCs
 

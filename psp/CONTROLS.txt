@@ -7,9 +7,13 @@ Move                         Analog nub
 Look                         Square / Circle (left /
                              right), Triangle / Cross
                              (up / down)
-Jump                         L (with a scoped gun: hold L
-                               to use the scope instead)
+Jump                         L (while you hold a prop,
+                               L throws it)
 Crouch (toggle)              Tap D-pad Down
+Scope (scoped guns)          Double-tap D-pad Down (a double tap
+                               keeps your crouch and view height; a
+                               single tap still crouches, after a
+                               short wait)
 Quick chat (messages and     Hold D-pad Down
   gestures; see below)
 Fire / use weapon            R
@@ -20,7 +24,7 @@ Use (doors, buttons,         D-pad Right
 Previous weapon              Tap D-pad Right, with
                                nothing to use in reach
 Carry a light prop           Hold D-pad Right
-  (let go to drop, R throws)
+  (let go to drop, L or R throws)
 Flashlight                   Hold D-pad Right
 Undo last prop/NPC/ragdoll   D-pad Up (multiplayer:
                                a quick tap)
@@ -41,8 +45,8 @@ WEAPONS (D-pad Left cycles through them; tap D-pad Right on empty air goes back)
 
 Physics Gun
   Grab and hold              Hold R
-  Freeze a prop in place     Tap L (while holding)
-  Launch a prop              Hold L (while holding)
+  Throw a prop               Tap L (while holding)
+  Freeze a prop in place     Hold L (while holding)
   Freeze a ragdoll           L (while holding)
   Push away / pull closer    D-pad Up / Down
   Rotate                     D-pad Left / Right
@@ -62,11 +66,16 @@ Hands
   Throw                      L
   Close, light things only.
 
-Scoped guns                  Hold L to look through a round scope: a zoomed
-  .357 Magnum, SMG, Shotgun, view with a crosshair and slower look.
-  AR2, Crossbow, RPG         L does not jump with these guns out. The
-                             crossbow zooms in the most. The Pistol has no
-                             scope.
+Scoped guns                  Double-tap D-pad Down to turn a round scope on or
+  .357 Magnum, SMG, Shotgun, off: a zoomed view with a crosshair and slower
+  AR2, Crossbow, RPG         look. You can walk and look while it is on. A
+                             double tap leaves your crouch and view height as
+                             they are. A single tap still toggles crouch, but
+                             it waits a moment first to see if a second tap
+                             follows. L still jumps, a quick tap of D-pad Up
+                             still undoes, and holding D-pad Up is still voice
+                             chat in multiplayer. The crossbow zooms in the
+                             most. The Pistol has no scope.
 AR2                          R fires (hold for automatic)
 Crossbow                     R fires a bolt: fast, drops a little, sticks
                              in walls. Reloads after every shot.
@@ -168,13 +177,22 @@ SPAWN MENU (tap Select)
   D-pad               Move around a panel (Right/Left also steps between panels)
   X                   Spawn the item / pick the tool
   Square              On a prop: map it to Creator mode and take out the Tool Gun
+  Triangle            On a tile, or a tool in the Tools panel: add or remove it from
+                        Favourites (a yellow star marks it)
   Circle or Select    Close
   Start               Close and pause
-  Spawnlists: Recent (what you last spawned), your lists, NPCs, Ragdolls, Workshop and
-  Weapons, then one header per game (+). On a game: X or Right opens its lists
-  (closing the open one), Left closes it again.
+  Spawnlists: Recent (what you last spawned), Favourites, Search, Starter Builds,
+  your lists, NPCs, Ragdolls, Workshop and Weapons, then one header per game (+).
+  On a game: X or Right opens its lists (closing the open one), Left closes it again.
   Weapons: X puts the weapon in your hands (with a full load of ammo if you didn't
   have it). With Options > Spawn with weapons off, that's where your guns come from.
+  Search: X on the Search row opens the on-screen keyboard. Type part of a name and
+  confirm. Results list matching props, weapons, NPCs, ragdolls and tools in that
+  order. X on a tool picks it and takes out the Tool Gun. X on the Search row opens
+  the keyboard again with the old text ready to change. Up to 48 favourites are
+  saved in data/favourites.cfg.
+  Starter Builds: Crate Tower, Barrel Bowling and Domino Run. X places the whole build
+  on the floor in front of you (single player or host only). One Undo takes it away.
   A wheel badge marks props you can drive or sit in.
 
 
