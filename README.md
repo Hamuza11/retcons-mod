@@ -4,7 +4,7 @@
 
 Hamada's Mod is a physics sandbox for the Sony PSP, written from scratch in C. It draws directly with the
 PSP's GE graphics chip and includes its own physics, ragdolls, audio mixer, NPCs, Lua scripting, and
-multiplayer. The current release is **2.1.1** (also shown in the corner of the main menu; the value lives in
+multiplayer. The current release is **2.2.0** (also shown in the corner of the main menu; the value lives in
 `psp/src/version.h`).
 
 The project is a renamed fork of [Retcon's Mod](https://github.com/retcon26/retcons-mod) by Retcon. Its earlier
@@ -344,7 +344,7 @@ players** (a per-player allow list) or **Nobody**. The host also limits one plac
 placement cooldown and a 2 s upload cooldown. On a client, Pause menu > Saves has a top row, **+ Download host
 build**, that saves the host's whole world build locally as `Host Build 1`, `Host Build 2`, and so on. See
 [docs/BLUEPRINTS.md](docs/BLUEPRINTS.md) for the packet layout and sharing rules. Network protocol is 18:
-2.0.0 to 2.1.1 builds play with each other and need a dedicated server with protocol 18.
+2.0.0 to 2.2.0 builds play with each other and need a dedicated server with protocol 18.
 
 **Living worlds** add optional time of day and weather. In single player or as host, Pause menu > World picks
 Day, Sunset, Night or Auto time (one full day in 8 minutes) and Clear, Rain, Storm or Snow weather. Time changes
@@ -843,10 +843,10 @@ its changes, and multiplayer compatibility.
 
 | Version | Highlights |
 |---|---|
+| 2.2.0 | Spawn menu search, favourites and Starter Builds, L throws a held prop, double-tap D-pad Down scope toggle with crouch untouched, missing fire-sound fallback, Pause menu > Controls, and the one-time What's new note (protocol 18) |
 | 2.1.1 | Scopes on all larger guns with a round scope view, look down while grabbing, Physics Gun launch, third-person death view, and previous weapon on a D-pad Right tap (protocol 18) |
 | 2.1.0 | Crossbow scope, look down while grabbing, Physics Gun launch, third-person death view, and previous weapon on a D-pad Right tap (dev release; use 2.1.1) |
 | 2.0.0 | Blueprint tool and library, grid snap, ghost preview, Build Together (client capture, upload, placement, shared library, permissions, host build download), living worlds and particles, Addon SDK 2.0, King of the Hill |
-| 1.19.0 | Tool Gun Creator mode, one shared 480-triangle limit for low-detail first-person weapons and arms, smaller low-detail and Workshop maps with PMAP v7 |
 
 ## Roadmap
 

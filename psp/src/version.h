@@ -2,7 +2,7 @@
 
 // Shown in the main menu's corner. Bump it with every release: the last number for fixes, the middle
 // one for new features (shared by the PS2 and PSP versions)
-#define GAME_VERSION "2.1.1"  // 2.1.1: Scopes on the larger guns and a round scope view (full 2.1 update)
+#define GAME_VERSION "2.2.0"  // 2.2.0: Spawn menu search, favourites and Starter Builds; L throw; scope toggle; Controls page
 
 // The newest "What's new" note on the main menu (menu.c). Bump it when the note or the features it names
 // change, so that players who saw an older note get the new one once.

@@ -9,9 +9,10 @@ another protocol don't show up in Join Game or Online Servers.
 
 | Version | Date | Plays with | In short |
 |---|---|---|---|
-| [2.1.1](#211) | 2026-12-27 | 2.0.0 – 2.1.1 (protocol 18) | Scopes on all larger guns with a round scope view, Physics Gun look-down and launch, previous weapon on empty Use, third-person death view |
-| [2.1.0](#210) | 2026-12-26 | 2.0.0 – 2.1.1 (protocol 18) | Crossbow scope, Physics Gun look-down and launch, previous weapon on empty Use, third-person death view (dev release; use 2.1.1) |
-| [2.0.0](#200) | 2026-12-26 | 2.0.0 – 2.1.1 | Precision Building, Blueprint library, Build Together (capture, upload, placement, shared library, permissions, host build download), living worlds and particles, Addon SDK 2.0, King of the Hill |
+| [2.2.0](#220) | 2026-12-28 | 2.0.0 – 2.2.0 (protocol 18) | Spawn menu search, favourites and Starter Builds, L throw button, scope toggle on double-tap D-pad Down, missing fire-sound fallback, Controls page, What's new note |
+| [2.1.1](#211) | 2026-12-27 | 2.0.0 – 2.2.0 (protocol 18) | Scopes on all larger guns with a round scope view, Physics Gun look-down and launch, previous weapon on empty Use, third-person death view |
+| [2.1.0](#210) | 2026-12-26 | 2.0.0 – 2.2.0 (protocol 18) | Crossbow scope, Physics Gun look-down and launch, previous weapon on empty Use, third-person death view (dev release; use 2.1.1) |
+| [2.0.0](#200) | 2026-12-26 | 2.0.0 – 2.2.0 (protocol 18) | Precision Building, Blueprint library, Build Together (capture, upload, placement, shared library, permissions, host build download), living worlds and particles, Addon SDK 2.0, King of the Hill |
 | [1.19.0](#1190) | 2026-12-24 | 1.12.0 – 1.19.0 | Tool Gun Creator mode, shared low-detail view-model budget, smaller low-detail maps (PMAP v7) |
 | [1.18.0](#1180) | 2026-12-23 | 1.12.0 – 1.18.0 | LZMA-packed data (RPKX), in-place upgrades, and `fitdata` for a playable folder under 128 MB |
 | [1.17.0](#1170) | 2026-12-23 | 1.12.0 – 1.17.0 | Smaller data on the Memory Stick: zlib-packed files, in-place compaction, storage report |
@@ -47,6 +48,34 @@ another protocol don't show up in Join Game or Online Servers.
 | [1.1.0](#110) | before 2026-10-11 | not recorded | Camera tool |
 | [1.0.1](#101) | before 2026-10-11 | not recorded | Ragdoll crash fixes |
 | [1.0.0](#100) | before 2026-10-11 | not recorded | Version label, new options, more ragdolls |
+
+## 2.2.0
+
+- **Scope toggle:** double-tap D-pad Down while a scoped gun is ready (.357 Magnum, SMG, Shotgun, AR2,
+  Crossbow, RPG) to turn the round scope on or off. You can walk, look and jump while it is on. A double tap
+  leaves your crouch and view height untouched. A single tap still toggles crouch, but it waits a moment
+  first so a second tap can follow. L jumps with scoped guns again. D-pad Up is only Undo on a tap and voice
+  chat on a hold. A small "Double-tap Down: Scope" hint shows when you select a scoped gun. This replaces the
+  hold-L scope from 2.1.1.
+- **Scope clicks:** a soft click plays when the scope opens or closes.
+- **Throw button:** L throws the prop you hold (Physics Gun, Hands, Gravity Gun). With the Physics Gun, tap L
+  to throw and hold L to freeze, swapped from 2.1.1; L freezes a held ragdoll. L still jumps when your hands
+  are empty. A prop you carry with Use also throws with L or R.
+- **Missing fire-sound fallback:** if your sound pack has no fire sound for a gun, the gun now uses another
+  gun's fire sound instead of staying silent. Build the sound pack again on a PC to get every sound.
+- **Spawn menu search:** X on the Search row opens the on-screen keyboard. Type part of a name to find
+  props, weapons, NPCs, ragdolls and tools, in that order. X on a tool picks it and takes out the Tool Gun.
+- **Favourites:** Triangle on any tile, or on a tool in the Tools panel, adds or removes it. Favourites get
+  their own list, with a yellow star on tiles and beside tool names. Up to 48 are kept in
+  `data/favourites.cfg`.
+- **Starter Builds:** Crate Tower, Barrel Bowling and Domino Run join the spawn menu. X places the whole
+  build on the floor in front of you; one Undo removes it. Single player or host only.
+- **Controls page:** Pause menu > Controls lists every button and action on one scrollable page, in every
+  game. D-pad Up and Down scroll, L and R move one page, and Circle, Start or X goes back.
+- **What's new note:** the main menu shows a short note about these changes once after an update. X, Circle
+  or Start closes it. The seen note number is kept in `data/settings.cfg` as `whats_new`.
+- **Compatibility:** network protocol is 18 and the data version is 4, as in 2.1.1, so 2.0.0 to 2.2.0 builds
+  play together and existing converted data keeps working.
 
 ## 2.1.1
 
