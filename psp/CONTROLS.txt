@@ -221,12 +221,20 @@ GAMEMODES (New Game: Triangle picks one)
 
 
 PAUSE MENU (Start)
-  Resume Game, Options, Saves, Screenshot, Toggle Noclip, Freeze All Props,
+  Resume Game, Options, Controls, Saves, Screenshot, Toggle Noclip, Freeze All Props,
   Clean Up Props (also clears blood), Build Together, World, Disconnect
+  Controls opens the full button list (see below).
   Build Together and World appear only in the games that use them (see below).
   Screenshot saves the screen (without this menu) as a PNG in PSP/PHOTO/
   HamadasMod, where the XMB's Photo app finds it.
   D-pad Up / Down to choose, X to select, Circle or Start to resume.
+
+
+PAUSE MENU > CONTROLS
+  Every button and what it does, on one page: on foot, holding a prop, the
+  spawn menu, the Tool Gun and other tips. It is there in every game,
+  including gamemodes.
+  D-pad Up / Down scrolls, L / R moves a page, Circle, Start or X goes back.
 
 
 PAUSE MENU > SAVES (single player and hosting)
@@ -324,6 +332,8 @@ ACHIEVEMENTS (main menu)
 
 MAIN MENU
   D-pad to choose, X to select, Circle to go back.
+  The first time the game starts after an update, a What's new note shows once
+  with the newest changes. X, Circle or Start closes it; it won't show again.
 
 
   The version number is in the bottom-left corner.

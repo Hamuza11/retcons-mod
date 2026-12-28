@@ -4,6 +4,10 @@
 // one for new features (shared by the PS2 and PSP versions)
 #define GAME_VERSION "2.1.1"  // 2.1.1: Scopes on the larger guns and a round scope view (full 2.1 update)
 
+// The newest "What's new" note on the main menu (menu.c). Bump it when the note or the features it names
+// change, so that players who saw an older note get the new one once.
+#define GAME_WHATS_NEW 1
+
 // The game data this engine reads. Bump it when the converter changes the data so that an older engine
 // or older data stops working: Options > Updates then won't install a release that needs newer data (its
 // GitHub notes carry <!-- data N -->, written by publish_release.sh or publish_release.ps1), since data is

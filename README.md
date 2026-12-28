@@ -136,6 +136,13 @@ While holding a prop, jumping, crouching, undo, and weapon switching are unavail
 Use the D-pad to turn, push, or pull the prop. When you die, the view moves behind your own body on the ground
 until you respawn.
 
+**Pause menu > Controls** shows every button and what it does on one scrollable page. It is there in every
+game, including gamemodes. D-pad Up and Down scroll, L and R move one page, and Circle, Start, or X goes back.
+
+The first time the game starts after an update, the main menu shows a short **What's new** note once. It
+lists the newest changes to controls and features. Press X, Circle, or Start to close it. The game keeps a
+note number in `data/settings.cfg` (`whats_new`) so the note shows only once.
+
 ## Weapons
 
 | Weapon | Behavior |

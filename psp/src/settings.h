@@ -29,6 +29,7 @@ typedef struct {
     int physgun_colour; // profile_colour index for your physics gun's beam (0: GMod's blue)
     int texture_filter; // 0/1: 0 nearest texels and mips (crisp), 1 smooth filtering
     int grid_snap;      // 0..4: off, 8, 16, 32, 64 units (settings_grid_size)
+    int whats_new;      // the newest "What's new" note seen (version.h GAME_WHATS_NEW)
     char name[16];      // your name in games ("": the PSP's nickname)
     char gamemode[16];  // New Game's gamemode ("": Sandbox)
 } Settings;

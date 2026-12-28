@@ -81,6 +81,7 @@ static struct {
     Camera cam;
     float t;
     char error[96];
+    int news; // the one-time What's new note is open
     int snd_move, snd_select;
     // Multiplayer
     int host;     // the map browser is picking a map to host
@@ -254,6 +255,7 @@ static void online_query(float dt) {
 void menu_open(void) {
     M.page = PAGE_MAIN;
     M.sel = 0;
+    M.news = g_settings.whats_new < GAME_WHATS_NEW; // shown once after an update
     M.num_maps = map_list(M.maps, MAX_MAPS);
     load_workshop_maps();
     M.snd_move = snd_find("menu_move");
@@ -380,6 +382,16 @@ void menu_join_info(int *slot, unsigned char mac[6]) {
 
 MenuResult menu_update(const InputState *in, float dt, char *map_out, int map_out_len) {
     M.t += dt;
+    if (M.news) {
+        // The one-time What's new note: any of these closes it, and it won't show again
+        if (in->pressed & (PSP_CTRL_CROSS | PSP_CTRL_CIRCLE | PSP_CTRL_START)) {
+            M.news = 0;
+            g_settings.whats_new = GAME_WHATS_NEW;
+            settings_save();
+            click(M.snd_select, 0.6f);
+        }
+        return MENU_STAY;
+    }
     if (M.page == PAGE_OPTIONS) {
         if (options_update(in)) M.page = PAGE_MAIN;
         return MENU_STAY;
@@ -836,6 +848,32 @@ static void draw_join(void) {
             M.online ? "Triangle: add   Square: remove   R: list   O: back" : "Up/Down: pick a game    O: back");
 }
 
+// The one-time What's new note: short lines about the newest changes (version.h GAME_WHATS_NEW)
+static const char *const k_whats_new[] = {
+    "Scoped guns: double-tap D-pad Down to turn the scope on or off.",
+    "The round lens zooms in. You can walk and jump while it is on.",
+    "L now throws the prop you hold. Hold L with the Physics Gun to",
+    "freeze it. With empty hands, L still jumps.",
+    "Spawn menu: X on Search finds props, weapons, NPCs and tools.",
+    "Triangle sets a favourite. Starter Builds place a ready build.",
+    "Pause menu > Controls shows every button. Open it at any time.",
+};
+
+static void draw_whats_new(void) {
+    float x = 30, y = 30, w = 420, h = 196;
+    ui_rrect(x - 2, y - 2, w + 4, h + 4, 6, 0x60000000);
+    ui_rrect(x, y, w, h, 4, 0xF8F0F0F0);
+    ui_gradient(x, y, w, 22, 0xFF8C6A3D, 0xFF6E5230);
+    ui_text(FONT_BOLD, x + 8, y + 5, 0xFFFFFFFF, ALIGN_LEFT, "What's new");
+    ui_textf(FONT_SMALL, x + w - 8, y + 6, 0xFFE0E0E0, ALIGN_RIGHT, "v%s", GAME_VERSION);
+    float ty = y + 34;
+    for (int i = 0; i < (int)(sizeof(k_whats_new) / sizeof(k_whats_new[0])); i++) {
+        ui_text_clip(FONT_SMALL, x + 14, ty, w - 28, 0xFF303030, k_whats_new[i]);
+        ty += 16;
+    }
+    ui_text(FONT_SMALL, x + 10, y + h - 18, 0xFF606060, ALIGN_LEFT, "X / O: close");
+}
+
 void menu_render(float fps) {
     gfx_begin_frame(BG_ABGR);
     if (M.bg_loaded) {
@@ -879,6 +917,7 @@ void menu_render(float fps) {
         draw_logo();
         options_draw(150, 60, 300, 186);
     }
+    if (M.news) draw_whats_new();
     if (M.error[0]) {
         ui_rrect(16, 232, 448, 18, 3, 0xD02020A0);
         ui_text_clip(FONT_SMALL, 22, 235, 436, 0xFFFFFFFF, M.error);

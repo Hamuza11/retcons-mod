@@ -288,9 +288,10 @@ static const struct {
 #define NUM_TOOL_GROUPS (int)(sizeof(k_tool_groups) / sizeof(k_tool_groups[0]))
 // The Face Poser's expression and the Finger Poser's hand pose (npc_face_name / npc_hand_name; L changes them)
 static int g_face_sel = 1, g_hand_sel = 1;
-static const char *k_pause_items[] = {"Resume Game", "Options", "Saves", "Screenshot", "Toggle Noclip",
-                                      "Freeze All Props", "Clean Up Props", "Build Together", "World",
-                                      "Disconnect"};
+static const char *k_pause_items[] = {"Resume Game", "Options", "Controls", "Saves", "Screenshot",
+                                      "Toggle Noclip", "Freeze All Props", "Clean Up Props", "Build Together",
+                                      "World", "Disconnect"};
+static int g_controls_scroll; // Pause > Controls: the row at the top of the page
 // Pause > Screenshot (game_set_screenshot): the next frame is drawn without the pause menu, then saved
 static int (*g_shot)(const char *name, char *out, int out_len);
 static int g_shot_pending;
@@ -564,6 +565,7 @@ static struct {
     int paused;
     int pause_sel;
     int pause_options;
+    int pause_controls; // Pause > Controls is open
     int pause_saves; // Pause > Saves is open
     int pause_bp;    // Pause > Build Together is open
     int pause_world; // Pause > World is open
@@ -1441,6 +1443,7 @@ int game_start(const char *map_name, char *err, int err_len) {
     g_world_send_timer = 0.0f;
     weather_clear_particles();
     G.pause_world = 0;
+    G.pause_controls = 0;
     g_world_sel = 0;
     G.stage = 0;
     memset(G.notes, 0, sizeof(G.notes));
@@ -1571,6 +1574,13 @@ void game_command(const char *line) {
             G.paused = 1;
             g_shot_pending = 1;
         }
+    } else if (strncmp(line, "pause menu", 10) == 0) { // Pause menu, on its first item
+        G.paused = 1;
+        G.pause_sel = 0;
+    } else if (strncmp(line, "pause controls", 14) == 0) { // Pause > Controls
+        G.paused = 1;
+        G.pause_controls = 1;
+        g_controls_scroll = 0;
     } else if (strncmp(line, "pause saves", 11) == 0) { // Pause > Saves
         G.paused = 1;
         G.pause_saves = 1;
@@ -5057,6 +5067,7 @@ static void open_pause(void) {
     G.paused = 1;
     G.pause_sel = 0;
     G.pause_options = 0;
+    G.pause_controls = 0;
     G.pause_saves = 0;
     play(G.snd.menu_select, 0.5f);
 }
@@ -6063,13 +6074,108 @@ static void world_menu_draw(float x, float y, float w, float h) {
     ui_text(FONT_SMALL, x + 10, y + h - 18, 0xFF606060, ALIGN_LEFT, "X: change   O: back");
 }
 
+// Pause > Controls: every button and its action on one scrollable page, in every game
+typedef struct {
+    const char *btn; // NULL: a section heading, held in act
+    const char *act;
+} ControlRow;
+static const ControlRow k_controls[] = {
+    {NULL, "ON FOOT"},
+    {"Nub", "Walk; swim in deep water"},
+    {"Square / Circle", "Look left / right"},
+    {"Triangle / Cross", "Look up / down"},
+    {"L", "Jump; fly up in noclip; throw a held prop"},
+    {"R", "Fire or use the current weapon"},
+    {"Tap Down", "Crouch or stand; fly down in noclip"},
+    {"Double-tap Down", "Scope on or off (scoped guns)"},
+    {"Hold Down", "Quick chat: messages and gestures"},
+    {"Tap Left", "Next weapon"},
+    {"Hold Left", "Reload"},
+    {"Right", "Use doors, buttons, thrusters"},
+    {"Tap Right (no target)", "Previous weapon"},
+    {"Hold Right", "Flashlight; carry a light prop"},
+    {"Tap Up", "Undo the last spawn"},
+    {"Hold Up (multiplayer)", "Voice chat (a quick tap still undoes)"},
+    {"Tap Select", "Spawn menu"},
+    {"Hold Select", "Noclip"},
+    {"Start", "Pause menu"},
+    {NULL, "HOLDING A PROP"},
+    {"Tap L", "Throw it (Hands, Gravity Gun)"},
+    {"Tap L (Physics Gun)", "Throw the prop"},
+    {"Hold L (Physics Gun)", "Freeze the prop or ragdoll"},
+    {"D-pad", "Push, pull, or turn it"},
+    {"Hold X and the nub", "Turn it on every axis"},
+    {NULL, "SPAWN MENU"},
+    {"Select", "Open it; Select or Circle closes it"},
+    {"L / R", "Switch panels: categories, items, tools"},
+    {"X", "Spawn an item or pick a tool"},
+    {"Square", "Map a prop for Creator mode"},
+    {"Triangle", "Favourite on or off"},
+    {"Search row", "X opens the keyboard to type a name"},
+    {NULL, "TOOLS AND MORE"},
+    {"Tool Gun", "Pick a tool in the spawn menu, then R"},
+    {"Use on a contraption", "Switch its thrusters, wheels, lamps"},
+    {"Blueprint preview", "L: snap  Square: save  Circle: cancel"},
+    {"Quick chat wheel", "Hold Down, point the nub, let go"},
+    {"Respawn after death", "X or R"},
+};
+#define NUM_CONTROLS (int)(sizeof(k_controls) / sizeof(k_controls[0]))
+#define CONTROLS_ROWS 10 // rows that fit on the page
+#define CONTROLS_ROW_H 18
+
+static void controls_update(const InputState *in) {
+    if (in->pressed & (PSP_CTRL_CIRCLE | PSP_CTRL_START | PSP_CTRL_CROSS)) {
+        G.pause_controls = 0;
+        play(G.snd.menu_move, 0.4f);
+        return;
+    }
+    int max = NUM_CONTROLS - CONTROLS_ROWS;
+    if (max < 0) max = 0;
+    int before = g_controls_scroll;
+    if (in->pressed & PSP_CTRL_UP) g_controls_scroll--;
+    if (in->pressed & PSP_CTRL_DOWN) g_controls_scroll++;
+    if (in->pressed & PSP_CTRL_LEFT) g_controls_scroll -= CONTROLS_ROWS - 1;
+    if (in->pressed & PSP_CTRL_RIGHT) g_controls_scroll += CONTROLS_ROWS - 1;
+    if (g_controls_scroll < 0) g_controls_scroll = 0;
+    if (g_controls_scroll > max) g_controls_scroll = max;
+    if (g_controls_scroll != before) play(G.snd.menu_move, 0.35f);
+}
+
+static void controls_draw(void) {
+    float x = 30, y = 14, w = 420, h = 244;
+    ui_rrect(x, y, w, h, 4, 0xF0E8E8E8);
+    ui_gradient(x, y, w, 22, 0xFF8C6A3D, 0xFF6E5230);
+    ui_text(FONT_BOLD, x + 8, y + 5, 0xFFFFFFFF, ALIGN_LEFT, "Controls");
+    ui_text(FONT_SMALL, x + w - 8, y + 6, 0xFFE0E0E0, ALIGN_RIGHT, "Every button, in one place");
+    float top = y + 28;
+    for (int r = 0; r < CONTROLS_ROWS; r++) {
+        int i = g_controls_scroll + r;
+        if (i >= NUM_CONTROLS) break;
+        const ControlRow *c = &k_controls[i];
+        float ry = top + r * CONTROLS_ROW_H;
+        if (!c->btn) {
+            ui_text(FONT_BOLD, x + 12, ry + 1, 0xFF805020, ALIGN_LEFT, c->act);
+            continue;
+        }
+        ui_text_clip(FONT_BOLD, x + 16, ry + 2, 150, 0xFF303030, c->btn);
+        ui_text_clip(FONT_SMALL, x + 172, ry + 3, w - 182, 0xFF404040, c->act);
+    }
+    if (NUM_CONTROLS > CONTROLS_ROWS) {
+        float track = CONTROLS_ROWS * CONTROLS_ROW_H - 4, bar = track * CONTROLS_ROWS / NUM_CONTROLS;
+        ui_rect(x + w - 9, top, 3, track, 0xFFD0D0D0);
+        ui_rect(x + w - 9, top + (track - bar) * g_controls_scroll / (NUM_CONTROLS - CONTROLS_ROWS), 3, bar,
+                0xFF909090);
+    }
+    ui_text(FONT_SMALL, x + 10, y + h - 18, 0xFF606060, ALIGN_LEFT, "Up / Down: scroll   L / R: page   O: back");
+}
+
 // The pause menu's items (k_pause_items indices): a gamemode's game leaves out saves, noclip and cleanup
 static int pause_items(int *out) {
     int n = 0;
     for (int i = 0; i < NUM_PAUSE_ITEMS; i++) {
-        if (!gm_sandbox() && i != 0 && i != 1 && i != 3 && i != NUM_PAUSE_ITEMS - 1) continue;
-        if (i == 7 && G.role == ROLE_OFFLINE) continue; // Build Together needs a network game
-        if (i == 8 && is_client()) continue; // World: single player or host
+        if (!gm_sandbox() && i != 0 && i != 1 && i != 2 && i != 4 && i != NUM_PAUSE_ITEMS - 1) continue;
+        if (i == 8 && G.role == ROLE_OFFLINE) continue; // Build Together needs a network game
+        if (i == 9 && is_client()) continue; // World: single player or host
         out[n++] = i;
     }
     return n;
@@ -6084,6 +6190,10 @@ static GameResult pause_update(const InputState *in) {
             snd_stop(G.hold_sound);
             G.hold_sound = -1;
         }
+        return GAME_CONTINUE;
+    }
+    if (G.pause_controls) {
+        controls_update(in);
         return GAME_CONTINUE;
     }
     if (G.pause_saves) {
@@ -6114,6 +6224,10 @@ static GameResult pause_update(const InputState *in) {
     case 0: G.paused = 0; break;
     case 1: G.pause_options = 1; break;
     case 2:
+        G.pause_controls = 1;
+        g_controls_scroll = 0;
+        break;
+    case 3:
         if (is_client()) {
             // Client saves stay local: pick one to send to the host as a blueprint
             G.pause_saves = 1;
@@ -6123,7 +6237,7 @@ static GameResult pause_update(const InputState *in) {
             saves_open(G.map_name);
         }
         break;
-    case 3:
+    case 4:
         // Stays paused (the world holds still) while the next frame is drawn without this menu
         if (g_shot) {
             g_shot_pending = 1;
@@ -6131,33 +6245,33 @@ static GameResult pause_update(const InputState *in) {
             G.paused = 0;
         }
         break;
-    case 4:
+    case 5:
         G.player.noclip = !G.player.noclip;
         G.player.velocity = v3(0, 0, 0);
         G.paused = 0;
         notify(G.player.noclip ? "Noclip enabled" : "Noclip disabled", NOTE_HINT);
         break;
-    case 5:
     case 6:
+    case 7:
         if (is_client()) {
             notify("Only the host can do that", NOTE_ERROR);
-        } else if (items[G.pause_sel] == 5) {
+        } else if (items[G.pause_sel] == 6) {
             freeze_all();
         } else {
             cleanup_props();
         }
         G.paused = 0;
         break;
-    case 7:
+    case 8:
         G.pause_bp = 1;
         g_bp_sel = 0;
         if (is_client()) bp_client_request_shares();
         break;
-    case 8:
+    case 9:
         G.pause_world = 1;
         g_world_sel = 0;
         break;
-    case 9:
+    case 10:
         G.paused = 0;
         G.qmenu = 0;
         net_leave();
@@ -11885,7 +11999,9 @@ static void draw_pause(void) {
         float s = fminf(200.0f / (float)w, 50.0f / (float)h);
         ui_image(logo, 20, 18, w * s, h * s, 0xFFFFFFFF);
     }
-    if (G.pause_options) {
+    if (G.pause_controls) {
+        controls_draw();
+    } else if (G.pause_options) {
         options_draw(150, 60, 300, 186);
     } else if (G.pause_saves) {
         saves_draw(130, 60, 340, 186);
@@ -11901,11 +12017,11 @@ static void draw_pause(void) {
         if (n <= 8) {
             menu_draw_buttons(labels, n, G.pause_sel, 88, 20);
         } else {
-            // Sandbox lists are longer now (Saves, Build Together, World): closer rows in the smaller font
+            // Sandbox lists are longer now (Controls, Saves, Build Together, World): closer rows
             for (int k = 0; k < n; k++) {
-                float ry = 90 + k * 16;
+                float ry = 86 + k * 15;
                 int sel = k == G.pause_sel;
-                if (sel) ui_hgradient(16, ry - 1, 220, 17, 0x60FFFFFF, 0x00FFFFFF);
+                if (sel) ui_hgradient(16, ry - 1, 220, 16, 0x60FFFFFF, 0x00FFFFFF);
                 ui_text_shadow(FONT_BOLD, sel ? 30 : 24, ry, sel ? 0xFFFFFFFF : 0xFFC8C8C8, ALIGN_LEFT, labels[k]);
             }
         }

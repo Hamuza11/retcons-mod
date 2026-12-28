@@ -13,7 +13,7 @@
 
 #define SETTINGS_PATH "data/settings.cfg"
 
-Settings g_settings = {1, 3, 0, 1, 0, 1, 1, 1, 4, 3, 2, 3, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 2, "", ""};
+Settings g_settings = {1, 3, 0, 1, 0, 1, 1, 1, 4, 3, 2, 3, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 2, 0, "", ""};
 
 // Values with names show the name; other multi-step options show dots; 0/1 options a checkbox
 static const char *const k_dist_names[] = {"Near", "Medium", "Far", "Full"};
@@ -308,6 +308,10 @@ void settings_load(void) {
             g_settings.gamemode[strcspn(g_settings.gamemode, "\r\n ")] = 0;
             continue;
         }
+        if (strcmp(key, "whats_new") == 0) {
+            if (sscanf(line + n, "%d", &v) == 1) g_settings.whats_new = v;
+            continue;
+        }
         if (sscanf(line + n, "%d", &v) != 1) continue;
         set_option(k_options, NUM_OPTIONS, key, v);
         set_option(k_profile, NUM_PROFILE, key, v);
@@ -326,6 +330,7 @@ void settings_save(void) {
             fprintf(f, "%s %d\n", k_profile[i].key, *k_profile[i].value);
         }
     }
+    fprintf(f, "whats_new %d\n", g_settings.whats_new);
     if (g_settings.name[0]) fprintf(f, "name %s\n", g_settings.name);
     if (g_settings.gamemode[0]) fprintf(f, "gamemode %s\n", g_settings.gamemode);
     fclose(f);
